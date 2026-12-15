@@ -180,8 +180,8 @@
         if (!form) {
             return;
         }
-        var userInput = document.getElementById("username");
-        var passInput = document.getElementById("password");
+        var userInput = document.getElementById("login-username") || document.getElementById("username");
+        var passInput = document.getElementById("login-password") || document.getElementById("password");
         var userError = document.getElementById("username-error");
         var passError = document.getElementById("password-error");
 

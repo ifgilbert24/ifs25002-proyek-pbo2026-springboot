@@ -45,6 +45,7 @@ class LoginAndDashboardIntegrationTest {
         String loginHtml = loginPage.getResponse().getContentAsString();
         assertThat(loginHtml).contains("<html lang=\"id\"");
         assertThat(loginHtml).contains("<meta name=\"description\"");
+        assertThat(loginHtml).contains("id=\"login-username\"", "id=\"login-password\"", "id=\"login-submit\"");
         assertThat(loginHtml).doesNotContain("\u2014");
         assertThat(loginHtml).doesNotContain("fonts.googleapis.com");
         assertThat(loginHtml).doesNotContain("petugas1234");
