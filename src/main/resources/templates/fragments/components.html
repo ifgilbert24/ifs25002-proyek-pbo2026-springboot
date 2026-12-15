@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+
+<div th:fragment="pageHeader(title, subtitle)" class="page-header">
+    <div>
+        <h1 th:text="${title}">Judul</h1>
+        <p th:if="${subtitle != null and !subtitle.isEmpty()}" class="page-subtitle" th:text="${subtitle}">Subjudul</p>
+    </div>
+</div>
+
+<span th:fragment="statusBadge(variant, text)"
+      class="status-chip"
+      th:classappend="'status-' + ${variant}">
+    <th:block th:if="${variant == 'ok'}">
+        <th:block th:replace="~{fragments/icons :: icon('check')}"></th:block>
+    </th:block>
+    <th:block th:if="${variant == 'warn' or variant == 'danger'}">
+        <th:block th:replace="~{fragments/icons :: icon('alert')}"></th:block>
+    </th:block>
+    <th:block th:if="${variant != 'ok' and variant != 'warn' and variant != 'danger'}">
+        <th:block th:replace="~{fragments/icons :: icon('info')}"></th:block>
+    </th:block>
+    <span th:text="${text}">Status</span>
+</span>
+
+<div th:fragment="healthRing(percent, valueText, caption, detailText, level)"
+     class="health-layout"
+     th:classappend="${level == 'BAIK'} ? 'health-level-ok' : (${level == 'PERLU_PERHATIAN'} ? 'health-level-warn' : 'health-level-danger')">
+    <svg class="health-ring-svg" viewBox="0 0 120 120" width="120" height="120" role="img"
+         th:aria-label="${caption + ': ' + valueText + '. ' + detailText}">
+        <circle class="health-ring-track" cx="60" cy="60" r="46" fill="none" stroke-width="12"/>
+        <circle class="health-ring-fill" cx="60" cy="60" r="46" fill="none" stroke-width="12"
+                stroke-dasharray="289"
+                th:attr="stroke-dashoffset=${289 - (289 * percent / 100)}"/>
+        <text class="health-ring-value tabular-nums" x="60" y="66" text-anchor="middle" th:text="${valueText}">0%</text>
+    </svg>
+    <div>
+        <h2 th:text="${caption}">Kesehatan Stok</h2>
+        <p class="field-hint mt-1" th:text="${detailText}">46 dari 53 item wajib aman</p>
+    </div>
+</div>
+
+<div th:fragment="emptyState(title, description, actionHref, actionLabel)" class="empty-state">
+    <th:block th:replace="~{fragments/icons :: icon('empty-box')}"></th:block>
+    <h3 th:text="${title}">Belum ada data</h3>
+    <p th:text="${description}">Penjelasan keadaan kosong.</p>
+    <a th:if="${actionHref != null and !actionHref.isEmpty()}"
+       th:href="@{${actionHref}}"
+       class="btn btn-soft"
+       th:text="${actionLabel}">Aksi</a>
+</div>
+
+<div th:fragment="toast(variant, message)"
+     th:if="${message != null and !message.isEmpty()}"
+     class="toast"
+     th:classappend="'banner-' + ${variant}"
+     data-toast="true"
+     th:attr="role=${variant == 'danger' ? 'alert' : 'status'}"
+     aria-live="polite">
+    <div class="toast-body">
+        <th:block th:replace="~{fragments/icons :: icon(${variant == 'ok' ? 'check' : (variant == 'danger' ? 'alert' : 'info')})}"></th:block>
+        <span th:text="${message}">Notifikasi</span>
+    </div>
+    <button type="button" class="btn btn-ghost" data-toast-close="true" aria-label="Tutup notifikasi">
+        <th:block th:replace="~{fragments/icons :: icon('close')}"></th:block>
+    </button>
+</div>
+
+</body>
+</html>

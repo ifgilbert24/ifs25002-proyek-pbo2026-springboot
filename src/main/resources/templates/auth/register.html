@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="id" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/shell :: head('Daftar Akun Penghuni', 'Buat akun penghuni baru untuk mencatat pemakaian P3K asrama dengan cepat.')}"></head>
+<body>
+<div class="login-shell">
+    <a href="#form-daftar" class="skip-link">Lewati ke formulir pendaftaran</a>
+
+    <aside class="login-hero" aria-label="Informasi pendaftaran penghuni">
+        <div class="login-hero-inner">
+            <a th:href="@{/login}" class="hero-brand">
+                <span class="hero-brand-mark">
+                    <th:block th:replace="~{fragments/icons :: brandCross}"></th:block>
+                </span>
+                <span class="brand-name">SiagaP3K</span>
+            </a>
+
+            <div class="login-hero-copy">
+                <h1>Buat akun penghuni asrama.</h1>
+                <ul class="hero-points">
+                    <li>
+                        <th:block th:replace="~{fragments/icons :: icon('check')}"></th:block>
+                        <span>Akun otomatis berperan sebagai Penghuni Asrama</span>
+                    </li>
+                    <li>
+                        <th:block th:replace="~{fragments/icons :: icon('check')}"></th:block>
+                        <span>Catat pemakaian cepat dan laporkan stok habis</span>
+                    </li>
+                    <li>
+                        <th:block th:replace="~{fragments/icons :: icon('check')}"></th:block>
+                        <span>Peran petugas dan pembina diatur oleh Admin Sistem</span>
+                    </li>
+                </ul>
+            </div>
+
+            <div class="login-hero-footer">
+                <div class="login-hero-illu">
+                    <th:block th:replace="~{fragments/icons :: icon('hero-box')}"></th:block>
+                </div>
+                <p class="hero-copyright">&copy; 2026 SiagaP3K</p>
+            </div>
+        </div>
+    </aside>
+
+    <main id="form-daftar" class="login-main">
+        <div class="login-topbar">
+            <button type="button"
+                    class="btn btn-secondary"
+                    data-theme-toggle="true"
+                    aria-pressed="false"
+                    aria-label="Ganti tema tampilan">
+                <th:block th:replace="~{fragments/icons :: icon('sun')}"></th:block>
+                <span data-theme-label="true">Mode Terang</span>
+            </button>
+        </div>
+
+        <section class="login-card" aria-labelledby="register-form-title">
+            <div>
+                <h2 id="register-form-title">Lengkapi data akun</h2>
+                <p class="field-hint mt-1">Kata sandi minimal 10 karakter.</p>
+            </div>
+
+            <div th:if="${errorMessage != null}" class="banner banner-danger" role="alert">
+                <th:block th:replace="~{fragments/icons :: icon('alert')}"></th:block>
+                <span th:text="${errorMessage}">Pendaftaran gagal.</span>
+            </div>
+
+            <form th:action="@{/register}" method="post" class="form-stack">
+                <div class="field">
+                    <label for="reg-username">Nama pengguna</label>
+                    <input id="reg-username"
+                           name="username"
+                           type="text"
+                           class="input"
+                           th:value="${username}"
+                           autocomplete="username"
+                           placeholder="contoh: asrama.putri1"
+                           minlength="3"
+                           maxlength="60"
+                           required>
+                    <span class="field-hint">Huruf kecil, angka, titik, garis bawah, atau tanda hubung.</span>
+                </div>
+
+                <div class="field">
+                    <label for="reg-email">Email (opsional)</label>
+                    <input id="reg-email"
+                           name="email"
+                           type="email"
+                           class="input"
+                           th:value="${email}"
+                           autocomplete="email"
+                           placeholder="contoh: pengurus@asrama.ac.id"
+                           maxlength="120">
+                </div>
+
+                <div class="field">
+                    <label for="reg-displayName">Nama tampilan</label>
+                    <input id="reg-displayName"
+                           name="displayName"
+                           type="text"
+                           class="input"
+                           th:value="${displayName}"
+                           autocomplete="name"
+                           placeholder="contoh: Pengurus Lantai 2"
+                           maxlength="120"
+                           required>
+                </div>
+
+                <div class="field">
+                    <label for="reg-password">Kata sandi</label>
+                    <div class="input-icon-wrap">
+                        <input id="reg-password"
+                               name="password"
+                               type="password"
+                               class="input input-with-right"
+                               autocomplete="new-password"
+                               placeholder="Minimal 10 karakter"
+                               minlength="10"
+                               maxlength="120"
+                               required>
+                        <button type="button"
+                                class="input-icon-btn"
+                                data-password-toggle="reg-password"
+                                aria-pressed="false"
+                                aria-label="Tampilkan kata sandi">
+                            <th:block th:replace="~{fragments/icons :: icon('eye')}"></th:block>
+                        </button>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-primary btn-block btn-lg" data-busy-text="Menyimpan akun...">
+                    Simpan dan Daftar
+                </button>
+            </form>
+
+            <a th:href="@{/login}" class="btn btn-secondary btn-block">Kembali ke halaman Masuk</a>
+        </section>
+    </main>
+</div>
+</body>
+</html>

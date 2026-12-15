@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="id" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/shell :: head('Akses Ditolak', 'Halaman tidak dapat diakses oleh peran akun Anda.')}"></head>
+<body>
+<main class="auth-page">
+    <section class="auth-panel error-panel" aria-labelledby="forbidden-title">
+        <div th:replace="~{fragments/components :: statusBadge('danger', 'Akses Dibatasi (403)')}"></div>
+        <h1 id="forbidden-title">Halaman ini khusus Admin Sistem</h1>
+        <p class="field-hint">
+            Peran akun Anda saat ini tidak memiliki izin untuk membuka halaman yang diminta.
+        </p>
+        <a th:href="@{/}" class="btn btn-primary">Kembali ke Beranda</a>
+    </section>
+</main>
+</body>
+</html>

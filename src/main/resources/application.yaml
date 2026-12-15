@@ -1,0 +1,52 @@
+spring:
+  application:
+    name: siagap3k
+  config:
+    import: optional:file:.env[.properties]
+  sql:
+    init:
+      mode: always
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          max-age: 1h
+          cache-public: true
+      chain:
+        enabled: true
+        strategy:
+          content:
+            enabled: true
+            paths: /**
+
+# shortcut: cookie.secure default false untuk HTTP lokal/crawler; set SESSION_COOKIE_SECURE=true di HTTPS produksi
+server:
+  port: ${APP_PORT:8080}
+  compression:
+    enabled: true
+    min-response-size: 1024
+  servlet:
+    session:
+      timeout: 30m
+      cookie:
+        http-only: true
+        same-site: lax
+        secure: ${SESSION_COOKIE_SECURE:false}
+
+siagap3k:
+  db:
+    connection: ${DB_CONNECTION:h2}
+    host: ${DB_HOST:localhost}
+    port: ${DB_PORT:5432}
+    database: ${DB_DATABASE:siagap3k}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+    h2-url: jdbc:h2:file:./data/siagap3k;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+  root-username: ${ROOT_USERNAME:admin}
+  root-password: ${ROOT_PASSWORD:admin}
+  demo-enabled: ${DEMO_ENABLED:true}
+  remember-me-key: ${REMEMBER_ME_KEY:siagap3k-remember-me-dev-key-2026}
+  upload-dir: ${UPLOAD_DIR:uploads}
+  ai-endpoint: ${OPENAI_ENDPOINT:}
+  ai-key: ${OPENAI_KEY:}
+  ai-model: ${OPENAI_MODEL:}

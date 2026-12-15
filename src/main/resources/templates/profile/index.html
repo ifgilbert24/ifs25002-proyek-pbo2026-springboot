@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="id" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/shell :: head('Profil & Setelan', 'Profil pengguna, pembaruan kata sandi, tema tampilan, dan pengelolaan data contoh SiagaP3K.')}"></head>
+<body>
+<div th:replace="~{fragments/shell :: appShell('Profil & Setelan', 0, ~{::mainSection})}">
+    <th:block th:fragment="mainSection">
+        <div th:replace="~{fragments/components :: toast('ok', ${toastSuccess})}"></div>
+        <div th:replace="~{fragments/components :: toast('danger', ${toastError})}"></div>
+
+        <div th:replace="~{fragments/components :: pageHeader(
+            'Profil & Pengaturan',
+            'Kelola tampilan, kata sandi akun, dan status data contoh.'
+        )}"></div>
+
+        <section class="settings-grid" aria-label="Pengaturan tampilan dan keamanan akun">
+            <article class="card">
+                <h2>Tema Tampilan</h2>
+                <p class="field-hint mt-1">
+                    Pilih tampilan terang, gelap, atau ikuti preferensi perangkat Anda.
+                </p>
+                <div class="theme-choices" role="group" aria-label="Pilihan tema warna">
+                    <button type="button" class="btn theme-choice-btn" data-theme-choice="system" aria-pressed="false">
+                        Ikuti Sistem
+                    </button>
+                    <button type="button" class="btn theme-choice-btn" data-theme-choice="light" aria-pressed="false">
+                        Mode Terang
+                    </button>
+                    <button type="button" class="btn theme-choice-btn" data-theme-choice="dark" aria-pressed="false">
+                        Mode Gelap
+                    </button>
+                </div>
+
+                <div class="form-stack mt-4">
+                    <div>
+                        <div class="field-hint">Basis data aktif</div>
+                        <strong th:text="${dbMode}">H2 Lokal</strong>
+                    </div>
+                    <div>
+                        <div class="field-hint">Layanan AI (variabel lingkungan)</div>
+                        <div class="mt-1">
+                            <span th:replace="~{fragments/components :: statusBadge(${aiConfigured} ? 'ok' : 'warn', ${aiConfigured} ? 'Terkonfigurasi' : 'Nonaktif (mode deterministik)')}"></span>
+                        </div>
+                    </div>
+                </div>
+            </article>
+
+            <article class="card" aria-labelledby="pwd-heading">
+                <h2 id="pwd-heading">Ubah Kata Sandi</h2>
+                <p class="field-hint mt-1">Kata sandi baru minimal 10 karakter.</p>
+                <form th:action="@{/profile/password}" method="post" class="form-stack mt-3">
+                    <div class="field">
+                        <label for="cur-pwd">Kata sandi saat ini</label>
+                        <input id="cur-pwd" name="currentPassword" type="password" class="input" autocomplete="current-password" required>
+                    </div>
+                    <div class="field">
+                        <label for="new-pwd">Kata sandi baru</label>
+                        <input id="new-pwd" name="newPassword" type="password" class="input" autocomplete="new-password" minlength="10" maxlength="120" required>
+                    </div>
+                    <div class="field">
+                        <label for="conf-pwd">Ulangi kata sandi baru</label>
+                        <input id="conf-pwd" name="confirmPassword" type="password" class="input" autocomplete="new-password" minlength="10" maxlength="120" required>
+                    </div>
+                    <button type="submit" class="btn btn-primary" data-busy-text="Memperbarui...">Simpan Kata Sandi</button>
+                </form>
+            </article>
+        </section>
+
+        <section th:if="${currentUser != null and (currentUser.role().name() == 'ADMIN' or currentUser.role().name() == 'PETUGAS')}"
+                 id="data-contoh"
+                 class="card mt-4"
+                 aria-labelledby="sample-heading">
+            <div class="section-head">
+                <div>
+                    <h2 id="sample-heading">Mode Data Contoh</h2>
+                    <p class="field-hint mt-1">
+                        Data contoh terpisah dengan penanda <code>is_sample</code> untuk demo dan pelatihan tanpa data pribadi.
+                    </p>
+                </div>
+                <span th:replace="~{fragments/components :: statusBadge(${sampleBatchesCount > 0} ? 'info' : 'neutral', ${sampleBatchesCount + ' batch contoh'})}"></span>
+            </div>
+            <div class="action-row mt-3">
+                <form th:action="@{/actions/sample-data/reset}" method="post">
+                    <button type="submit" class="btn btn-soft" data-busy-text="Membuat ulang...">Muat Ulang Data Contoh</button>
+                </form>
+                <form th:action="@{/actions/sample-data/clear}" method="post">
+                    <button type="submit" class="btn btn-danger-outline" data-busy-text="Menghapus...">Hapus Data Contoh</button>
+                </form>
+            </div>
+        </section>
+
+        <section class="card mt-4" aria-labelledby="role-overview-title">
+            <h2 id="role-overview-title">Pemisahan Peran SiagaP3K</h2>
+            <p class="field-hint mt-1">
+                Pengaju pengadaan (Petugas) dan penyetuju anggaran (Pembina) dipisahkan untuk menjaga akuntabilitas.
+            </p>
+            <ul class="role-list">
+                <li th:each="r : ${allRoles}" class="role-item">
+                    <div class="action-row-between">
+                        <strong th:text="${r.label()}">Peran</strong>
+                        <th:block th:if="${currentUser != null and currentUser.role() == r}">
+                            <span th:replace="~{fragments/components :: statusBadge('ok', 'Peran Anda saat ini')}"></span>
+                        </th:block>
+                    </div>
+                    <p class="field-hint mt-1" th:text="${r.summary()}">Ringkasan</p>
+                </li>
+            </ul>
+        </section>
+
+        <section class="card mt-4" aria-labelledby="audit-profile-title">
+            <h2 id="audit-profile-title">Jejak Audit Terakhir</h2>
+            <div th:if="${#lists.isEmpty(auditLogs)}" class="mt-3">
+                <p class="field-hint">Belum ada catatan aktivitas.</p>
+            </div>
+            <ul th:unless="${#lists.isEmpty(auditLogs)}" class="timeline-list mt-3">
+                <li th:each="a : ${auditLogs}" class="timeline-item">
+                    <div>
+                        <div class="timeline-title" th:text="${a.actionLabel()}">Aksi</div>
+                        <div class="timeline-detail" th:text="${a.detail() + ' (' + a.actorUsername() + ')'}">Detail</div>
+                    </div>
+                    <span class="timeline-meta tabular-nums" th:text="${a.timestampText()}">Waktu</span>
+                </li>
+            </ul>
+        </section>
+    </th:block>
+</div>
+</body>
+</html>

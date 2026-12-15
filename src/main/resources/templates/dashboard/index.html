@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="id" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/shell :: head('Beranda', 'Dashboard pemantauan stok obat P3K asrama, tugas prioritas harian, dan rekomendasi pengadaan.')}"></head>
+<body>
+<div th:replace="~{fragments/shell :: appShell('Beranda', ${summary.actionableCount()}, ~{::mainSection})}">
+    <th:block th:fragment="mainSection">
+        <div th:replace="~{fragments/components :: toast('ok', ${toastSuccess})}"></div>
+        <div th:replace="~{fragments/components :: toast('danger', ${toastError})}"></div>
+
+        <!-- DB-13 Sample mode banner -->
+        <div th:if="${summary.sampleMode()}" class="banner banner-info mb-4" role="status">
+            <th:block th:replace="~{fragments/icons :: icon('info')}"></th:block>
+            <div class="action-row-between full-width">
+                <span>Kamu sedang melihat <strong>data contoh</strong> untuk demo dan pelatihan.</span>
+                <a th:href="@{/profile#data-contoh}" class="text-link">Kelola</a>
+            </div>
+        </div>
+
+        <!-- Dashboard Header -->
+        <div class="page-header">
+            <div>
+                <h1 th:text="${greeting + ', ' + currentUser.displayName() + '.'}">Selamat pagi.</h1>
+                <p class="page-subtitle" th:text="${todayFormatted}">Senin, 15 Desember 2026</p>
+            </div>
+
+            <div th:if="${summary.role().name() != 'PENGHUNI'}" class="action-row">
+                <form th:action="@{/}" method="get" class="action-row" data-auto-submit="true">
+                    <label for="weeks-select" class="sr-only">Periode grafik</label>
+                    <select id="weeks-select" name="weeks" class="select select-compact">
+                        <option value="4" th:selected="${selectedWeeks == 4}">4 minggu</option>
+                        <option value="12" th:selected="${selectedWeeks == 12}">12 minggu</option>
+                        <option value="26" th:selected="${selectedWeeks == 26}">26 minggu</option>
+                    </select>
+                    <label for="category-select" class="sr-only">Kategori item</label>
+                    <select id="category-select" name="category" class="select select-compact">
+                        <option value="">Semua kategori</option>
+                        <option th:each="cat : ${categories}"
+                                th:value="${cat}"
+                                th:text="${cat}"
+                                th:selected="${selectedCategory == cat}">Kategori</option>
+                    </select>
+                    <button type="submit" class="btn btn-secondary">Terapkan</button>
+                </form>
+                <button type="button" class="btn btn-soft" data-refresh-page="true">Segarkan</button>
+            </div>
+        </div>
+
+        <!-- Empty inventory state -->
+        <section th:if="${summary.emptyInventory()}" class="card mb-4">
+            <div th:replace="~{fragments/components :: emptyState(
+                'Belum ada data stok P3K',
+                'Tambahkan kotak dan item standar pertama, atau aktifkan data contoh untuk mencoba alur pemantauan.',
+                '/profile#data-contoh',
+                'Gunakan Data Contoh'
+            )}"></div>
+        </section>
+
+        <!-- PENGHUNI simplified view (Section 5.4) -->
+        <th:block th:if="${summary.role().name() == 'PENGHUNI'}">
+            <section class="resident-hero card card-elevated mb-4" aria-label="Aksi cepat penghuni">
+                <div>
+                    <h2>Butuh perlengkapan P3K?</h2>
+                    <p class="field-hint mt-1">
+                        Catat barang yang dipakai tanpa mengisi nama penghuni, atau laporkan bila ada obat habis atau rusak.
+                    </p>
+                </div>
+                <div class="action-row">
+                    <button type="button"
+                            class="btn btn-accent btn-lg"
+                            data-dialog-open="dialog-catat-pemakaian"
+                            th:disabled="${#lists.isEmpty(boxes) or #lists.isEmpty(items)}">
+                        <th:block th:replace="~{fragments/icons :: icon('plus')}"></th:block>
+                        <span>Catat Pemakaian</span>
+                    </button>
+                    <button type="button"
+                            class="btn btn-secondary btn-lg"
+                            data-dialog-open="dialog-lapor-masalah"
+                            th:disabled="${#lists.isEmpty(boxes) or #lists.isEmpty(items)}">
+                        <th:block th:replace="~{fragments/icons :: icon('alert')}"></th:block>
+                        <span>Lapor Obat Habis / Rusak</span>
+                    </button>
+                    <button type="button"
+                            class="btn btn-soft btn-lg"
+                            data-dialog-open="dialog-asisten-ai">
+                        <th:block th:replace="~{fragments/icons :: icon('info')}"></th:block>
+                        <span>Tanya Asisten AI</span>
+                    </button>
+                </div>
+            </section>
+        </th:block>
+
+        <!-- PEMBINA top approvals & budget view (Section 5.4) -->
+        <th:block th:if="${summary.role().name() == 'PEMBINA'}">
+            <section class="card card-elevated mb-4" aria-labelledby="approvals-heading">
+                <div class="section-head">
+                    <div>
+                        <h2 id="approvals-heading">Menunggu Persetujuan</h2>
+                        <p class="field-hint">Tinjau dan setujui permintaan pengadaan yang diajukan petugas.</p>
+                    </div>
+                    <span th:replace="~{fragments/components :: statusBadge(${#lists.isEmpty(summary.pendingApprovals())} ? 'ok' : 'warn', ${#lists.size(summary.pendingApprovals()) + ' menunggu'})}"></span>
+                </div>
+
+                <div th:if="${#lists.isEmpty(summary.pendingApprovals())}" class="mt-3">
+                    <p class="field-hint">Tidak ada pengajuan pengadaan yang menunggu persetujuan saat ini.</p>
+                </div>
+
+                <ul th:unless="${#lists.isEmpty(summary.pendingApprovals())}" class="task-list mt-3">
+                    <li th:each="req : ${summary.pendingApprovals()}" class="task-row">
+                        <div class="task-main">
+                            <strong th:text="${req.periodLabel() + ' (' + req.itemCount() + ' item)'}">Periode</strong>
+                            <p class="field-hint" th:text="${req.reason()}">Alasan</p>
+                            <p class="field-hint tabular-nums">
+                                Perkiraan biaya: <strong th:text="${@fmt.rp(req.totalAmount())}">Rp 0</strong>
+                                &middot; Pengaju: <span th:text="${req.requesterUsername()}">petugas</span>
+                            </p>
+                        </div>
+                        <div class="action-row">
+                            <form th:action="@{/actions/procurement/{id}/decide(id=${req.id()})}" method="post">
+                                <input type="hidden" name="approve" value="true">
+                                <button type="submit" class="btn btn-primary" data-busy-text="Menyetujui...">Setujui</button>
+                            </form>
+                            <form th:action="@{/actions/procurement/{id}/decide(id=${req.id()})}" method="post">
+                                <input type="hidden" name="approve" value="false">
+                                <button type="submit" class="btn btn-danger-outline" data-busy-text="Menolak...">Tolak</button>
+                            </form>
+                        </div>
+                    </li>
+                </ul>
+
+                <div th:if="${summary.budgetOverview() != null}" class="budget-box mt-4">
+                    <div class="action-row-between">
+                        <span class="metric-label">Komitmen pengadaan terhadap anggaran periode</span>
+                        <strong class="tabular-nums"
+                                th:text="${@fmt.rp(summary.budgetOverview().committedAmount()) + ' / ' + @fmt.rp(summary.budgetOverview().monthlyBudget())}">
+                            Rp 0 / Rp 2.500.000
+                        </strong>
+                    </div>
+                    <progress class="sp-progress mt-2"
+                              th:value="${summary.budgetOverview().percentUsed()}"
+                              max="100"
+                              th:aria-label="${'Pemakaian anggaran ' + summary.budgetOverview().percentUsed() + ' persen'}"></progress>
+                </div>
+            </section>
+        </th:block>
+
+        <!-- DB-1 Health Ring + DB-2..DB-5 KPI cards (PETUGAS, ADMIN, PEMBINA) -->
+        <section th:if="${summary.role().name() != 'PENGHUNI' and summary.kpis() != null}"
+                 class="dashboard-top-grid mb-4"
+                 aria-label="Ringkasan kesehatan stok dan KPI">
+            <article class="card card-elevated health-card">
+                <div th:replace="~{fragments/components :: healthRing(
+                    ${summary.health().percent()},
+                    ${summary.health().percent() + '%'},
+                    ${'Kesehatan Stok: ' + summary.health().label()},
+                    ${summary.health().safePairs() + ' dari ' + summary.health().totalPairs() + ' item wajib aman'},
+                    ${summary.health().level()}
+                )}"></div>
+                <div class="mt-2">
+                    <a th:href="@{/#perlu-dicek}" class="btn btn-soft">Lihat item bermasalah</a>
+                </div>
+            </article>
+
+            <div class="kpi-grid">
+                <article class="card metric-card kpi-card-danger">
+                    <div class="kpi-head">
+                        <span class="metric-label">Habis</span>
+                        <span class="kpi-icon-badge kpi-icon-danger" aria-hidden="true">
+                            <th:block th:replace="~{fragments/icons :: icon('alert')}"></th:block>
+                        </span>
+                    </div>
+                    <span class="metric-value tabular-nums" th:text="${summary.kpis().out().value()}">0</span>
+                    <span class="kpi-delta"
+                          th:classappend="${summary.kpis().out().deltaVs7d() > 0} ? 'delta-danger' : (${summary.kpis().out().deltaVs7d() < 0} ? 'delta-ok' : 'delta-neutral')">
+                        <th:block th:if="${summary.kpis().out().deltaVs7d() > 0}">
+                            <th:block th:replace="~{fragments/icons :: icon('arrow-up')}"></th:block>
+                        </th:block>
+                        <th:block th:if="${summary.kpis().out().deltaVs7d() < 0}">
+                            <th:block th:replace="~{fragments/icons :: icon('arrow-down')}"></th:block>
+                        </th:block>
+                        <span class="tabular-nums"
+                              th:text="${(summary.kpis().out().deltaVs7d() == 0 ? 'Tetap' : (#strings.replace(summary.kpis().out().deltaVs7d(), '-', '') + ' ' + summary.kpis().out().deltaDirection())) + ' vs 7 hari'}">
+                            Tetap vs 7 hari
+                        </span>
+                    </span>
+                </article>
+
+                <article class="card metric-card kpi-card-warn">
+                    <div class="kpi-head">
+                        <span class="metric-label">Menipis</span>
+                        <span class="kpi-icon-badge kpi-icon-warn" aria-hidden="true">
+                            <th:block th:replace="~{fragments/icons :: icon('box')}"></th:block>
+                        </span>
+                    </div>
+                    <span class="metric-value tabular-nums" th:text="${summary.kpis().low().value()}">0</span>
+                    <span class="kpi-delta"
+                          th:classappend="${summary.kpis().low().deltaVs7d() > 0} ? 'delta-warn' : (${summary.kpis().low().deltaVs7d() < 0} ? 'delta-ok' : 'delta-neutral')">
+                        <th:block th:if="${summary.kpis().low().deltaVs7d() > 0}">
+                            <th:block th:replace="~{fragments/icons :: icon('arrow-up')}"></th:block>
+                        </th:block>
+                        <th:block th:if="${summary.kpis().low().deltaVs7d() < 0}">
+                            <th:block th:replace="~{fragments/icons :: icon('arrow-down')}"></th:block>
+                        </th:block>
+                        <span class="tabular-nums"
+                              th:text="${(summary.kpis().low().deltaVs7d() == 0 ? 'Tetap' : (#strings.replace(summary.kpis().low().deltaVs7d(), '-', '') + ' ' + summary.kpis().low().deltaDirection())) + ' vs 7 hari'}">
+                            Tetap vs 7 hari
+                        </span>
+                    </span>
+                </article>
+
+                <article class="card metric-card kpi-card-info">
+                    <div class="kpi-head">
+                        <span class="metric-label">Segera kedaluwarsa</span>
+                        <span class="kpi-icon-badge kpi-icon-info" aria-hidden="true">
+                            <th:block th:replace="~{fragments/icons :: icon('clock')}"></th:block>
+                        </span>
+                    </div>
+                    <span class="metric-value tabular-nums" th:text="${summary.kpis().expiringSoon().value()}">0</span>
+                    <span class="field-hint">Batch sisa &gt; 0 dalam 30 hari</span>
+                </article>
+
+                <article class="card metric-card kpi-card-primary">
+                    <div class="kpi-head">
+                        <span class="metric-label">Rekomendasi pengadaan</span>
+                        <span class="kpi-icon-badge kpi-icon-primary" aria-hidden="true">
+                            <th:block th:replace="~{fragments/icons :: icon('cart')}"></th:block>
+                        </span>
+                    </div>
+                    <span class="metric-value tabular-nums" th:text="${summary.kpis().procurement().items() + ' item'}">0 item</span>
+                    <span class="field-hint tabular-nums"
+                          th:text="${'Estimasi ' + @fmt.rp(summary.kpis().procurement().estimatedCost())}">Estimasi Rp 0</span>
+                </article>
+            </div>
+        </section>
+
+        <!-- DB-6 Tasks + DB-7 AI Summary -->
+        <section th:if="${summary.role().name() != 'PENGHUNI'}" class="dashboard-two-col mb-4">
+            <article th:if="${summary.role().name() != 'PEMBINA'}" id="perlu-dicek" class="card" aria-labelledby="tasks-heading">
+                <div class="section-head">
+                    <div>
+                        <h2 id="tasks-heading">Perlu Dicek Hari Ini</h2>
+                        <p class="field-hint">Diurutkan menurut urgensi: kritis, kedaluwarsa, segera, perhatian.</p>
+                    </div>
+                </div>
+
+                <div th:if="${summary.allSafe()}" class="mt-3">
+                    <div th:replace="~{fragments/components :: emptyState(
+                        'Semua kotak dalam kondisi baik',
+                        'Semua kotak dalam kondisi baik. Terima kasih sudah menjaga!',
+                        '',
+                        ''
+                    )}"></div>
+                </div>
+
+                <ul th:if="${!summary.allSafe() and !#lists.isEmpty(summary.tasks())}" class="task-list mt-3">
+                    <li th:each="task : ${summary.tasks()}"
+                        class="task-row"
+                        data-filter-item="true"
+                        th:attr="data-filter-text=${task.itemName() + ' ' + task.boxCode() + ' ' + task.reason()}">
+                        <div class="task-main">
+                            <div class="action-row">
+                                <span th:replace="~{fragments/components :: statusBadge(${task.severity() == 'KRITIS' or task.severity() == 'KEDALUWARSA'} ? 'danger' : 'warn', ${task.severity()})}"></span>
+                                <strong th:text="${task.itemName() + ' - Kotak ' + task.boxCode()}">Item - Kotak</strong>
+                            </div>
+                            <p class="field-hint mt-1" th:text="${task.reason()}">Alasan</p>
+                        </div>
+
+                        <form th:action="@{/actions/task-resolve}" method="post">
+                            <input type="hidden" name="action" th:value="${task.action()}">
+                            <input type="hidden" name="itemId" th:value="${task.itemId()}">
+                            <input type="hidden" name="boxId" th:value="${task.boxId()}">
+                            <input type="hidden" name="batchId" th:value="${task.batchId()}">
+                            <input type="hidden" name="qty" th:value="${task.suggestedQty()}">
+                            <button type="submit"
+                                    class="btn"
+                                    th:classappend="${task.action() == 'DISPOSE'} ? 'btn-danger-outline' : 'btn-soft'"
+                                    data-busy-text="Memproses..."
+                                    th:text="${task.actionLabel()}">
+                                Aksi
+                            </button>
+                        </form>
+                    </li>
+                </ul>
+            </article>
+
+            <article th:if="${summary.ai() != null}" class="card card-ai" aria-labelledby="ai-heading">
+                <div class="section-head">
+                    <div class="ai-card-title">
+                        <span class="kpi-icon-badge kpi-icon-primary" aria-hidden="true">
+                            <th:block th:replace="~{fragments/icons :: icon('sparkles')}"></th:block>
+                        </span>
+                        <h2 id="ai-heading" th:text="${summary.ai().enabled()} ? 'Ringkasan AI' : 'Ringkasan Otomatis'">Ringkasan Otomatis</h2>
+                    </div>
+                    <span th:replace="~{fragments/components :: statusBadge(${summary.ai().enabled()} ? 'ok' : 'info', ${summary.ai().enabled()} ? 'AI Aktif' : 'Deterministik')}"></span>
+                </div>
+                <p class="mt-3 ai-summary-text" th:text="${summary.ai().summary()}">Ringkasan</p>
+                <p class="field-hint mt-2" th:text="${'Dasar data: ' + summary.ai().basis()}">Dasar data</p>
+
+                <div class="action-row-between mt-3">
+                    <button type="button" class="btn btn-soft" data-dialog-open="dialog-asisten-ai">
+                        <th:block th:replace="~{fragments/icons :: icon('sparkles')}"></th:block>
+                        <span>Tanya Asisten AI</span>
+                    </button>
+                    <div class="action-row">
+                        <form th:action="@{/actions/ai-feedback}" method="post">
+                            <input type="hidden" name="helpful" value="true">
+                            <button type="submit" class="btn btn-secondary" aria-label="Ringkasan membantu">
+                                <th:block th:replace="~{fragments/icons :: icon('thumb-up')}"></th:block>
+                                <span>Ya</span>
+                            </button>
+                        </form>
+                        <form th:action="@{/actions/ai-feedback}" method="post">
+                            <input type="hidden" name="helpful" value="false">
+                            <button type="submit" class="btn btn-secondary" aria-label="Ringkasan perlu diperbaiki">
+                                <th:block th:replace="~{fragments/icons :: icon('thumb-down')}"></th:block>
+                                <span>Belum</span>
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </article>
+        </section>
+
+        <!-- DB-8 Usage Chart + DB-9 Box Status Grid -->
+        <section class="dashboard-two-col mb-4">
+            <article th:if="${summary.role().name() != 'PENGHUNI' and !#lists.isEmpty(summary.usageWeekly())}"
+                     id="grafik-pemakaian"
+                     class="card"
+                     aria-labelledby="chart-heading">
+                <div class="section-head">
+                    <div>
+                        <h2 id="chart-heading" th:text="${'Pemakaian ' + selectedWeeks + ' Minggu'}">Pemakaian 12 Minggu</h2>
+                        <p class="field-hint">Total unit terpakai per minggu dari catatan transaksi.</p>
+                    </div>
+                </div>
+
+                <div class="chart-wrap mt-3">
+                    <svg class="usage-chart-svg"
+                         viewBox="0 0 520 164"
+                         width="520"
+                         height="164"
+                         role="img"
+                         th:aria-label="${'Grafik batang pemakaian obat P3K selama ' + selectedWeeks + ' minggu terakhir.'}">
+                        <line x1="10" y1="32" x2="510" y2="32" class="chart-gridline"/>
+                        <line x1="10" y1="67" x2="510" y2="67" class="chart-gridline"/>
+                        <line x1="10" y1="102" x2="510" y2="102" class="chart-gridline"/>
+                        <line x1="10" y1="136" x2="510" y2="136" class="chart-axis"/>
+                        <g th:each="pt, iter : ${summary.usageWeekly()}"
+                           th:with="count=${#lists.size(summary.usageWeekly())},
+                                    slot=${500 / count},
+                                    barW=${slot > 8 ? slot - 6 : 6},
+                                    barH=${pt.heightPercent() * 108 / 100}">
+                            <rect class="chart-bar"
+                                  rx="4"
+                                  th:attr="x=${10 + iter.index * slot},
+                                           y=${136 - barH},
+                                           width=${barW},
+                                           height=${barH}">
+                                <title th:text="${pt.weekLabel() + ': ' + pt.units() + ' unit'}">Minggu</title>
+                            </rect>
+                            <text th:if="${count <= 12 and pt.units() > 0}"
+                                  class="chart-value tabular-nums"
+                                  text-anchor="middle"
+                                  th:attr="x=${10 + iter.index * slot + (barW / 2)}, y=${131 - barH}"
+                                  th:text="${pt.units()}">0</text>
+                            <text th:if="${count <= 12 or (iter.index % 3 == 0)}"
+                                  class="chart-label tabular-nums"
+                                  text-anchor="middle"
+                                  th:attr="x=${10 + iter.index * slot + (barW / 2)}, y=156"
+                                  th:text="${pt.weekLabel()}">1/12</text>
+                        </g>
+                    </svg>
+                </div>
+
+                <table class="sr-only">
+                    <caption>Data pemakaian mingguan</caption>
+                    <thead>
+                    <tr><th>Minggu</th><th>Jumlah Unit</th></tr>
+                    </thead>
+                    <tbody>
+                    <tr th:each="pt : ${summary.usageWeekly()}">
+                        <td th:text="${pt.weekLabel()}">1/12</td>
+                        <td th:text="${pt.units()}">0</td>
+                    </tr>
+                    </tbody>
+                </table>
+            </article>
+
+            <article id="kondisi-kotak" class="card" aria-labelledby="boxes-heading">
+                <div class="section-head">
+                    <div>
+                        <h2 id="boxes-heading">Kondisi Kotak P3K</h2>
+                        <p class="field-hint">Kelengkapan terhadap isi standar kotak (warna, ikon, dan kata status).</p>
+                    </div>
+                </div>
+
+                <div th:if="${#lists.isEmpty(summary.boxes())}" class="mt-3">
+                    <p class="field-hint">Belum ada kotak P3K terdaftar.</p>
+                </div>
+
+                <div th:unless="${#lists.isEmpty(summary.boxes())}" class="box-grid mt-3">
+                    <div th:each="box : ${summary.boxes()}"
+                         class="box-tile"
+                         th:classappend="${box.status() == 'OK'} ? 'box-tile-ok' : (${box.status() == 'WARN'} ? 'box-tile-warn' : 'box-tile-danger')"
+                         data-filter-item="true"
+                         th:attr="data-filter-text=${box.code() + ' ' + box.name() + ' ' + box.building()}">
+                        <div class="action-row-between">
+                            <strong class="box-code" th:text="${box.code()}">A1</strong>
+                            <span th:replace="~{fragments/components :: statusBadge(${box.status() == 'OK'} ? 'ok' : (${box.status() == 'WARN'} ? 'warn' : 'danger'), ${box.statusLabel()})}"></span>
+                        </div>
+                        <div class="field-hint mt-1" th:text="${box.name()}">Nama Kotak</div>
+                        <div class="box-pct tabular-nums mt-2" th:text="${box.completenessPercent() + '% lengkap'}">90% lengkap</div>
+                        <progress class="sp-progress sp-progress-sm mt-1"
+                                  th:value="${box.completenessPercent()}"
+                                  max="100"
+                                  th:aria-label="${'Kelengkapan kotak ' + box.code() + ': ' + box.completenessPercent() + ' persen'}"></progress>
+                    </div>
+                </div>
+            </article>
+        </section>
+
+        <!-- DB-10 Top Items + DB-11 Recent Activity -->
+        <section class="dashboard-two-col mb-4">
+            <article th:if="${summary.role().name() != 'PENGHUNI' and !#lists.isEmpty(summary.topItems())}"
+                     class="card"
+                     aria-labelledby="top-items-heading">
+                <h2 id="top-items-heading">5 Item Paling Sering Dipakai</h2>
+                <p class="field-hint mt-1">Akumulasi pemakaian pada periode terpilih.</p>
+                <ul class="top-items-list mt-3">
+                    <li th:each="item : ${summary.topItems()}"
+                        class="top-item-row"
+                        data-filter-item="true"
+                        th:attr="data-filter-text=${item.itemName() + ' ' + item.category()}">
+                        <div class="action-row-between">
+                            <strong th:text="${item.itemName()}">Plester</strong>
+                            <span class="field-hint tabular-nums" th:text="${item.units() + ' unit'}">0 unit</span>
+                        </div>
+                        <progress class="sp-progress mt-1"
+                                  th:value="${item.barPercent()}"
+                                  max="100"
+                                  th:aria-label="${item.itemName() + ': ' + item.units() + ' unit'}"></progress>
+                    </li>
+                </ul>
+            </article>
+
+            <article class="card" aria-labelledby="activity-heading">
+                <h2 id="activity-heading">Aktivitas Terbaru</h2>
+                <p class="field-hint mt-1">Catatan transaksi stok tanpa menampilkan nama pribadi penghuni.</p>
+
+                <div th:if="${#lists.isEmpty(summary.activity())}" class="mt-3">
+                    <p class="field-hint">Belum ada transaksi pemakaian atau laporan terbaru.</p>
+                </div>
+
+                <ul th:unless="${#lists.isEmpty(summary.activity())}" class="timeline-list mt-3">
+                    <li th:each="act : ${summary.activity()}" class="timeline-item">
+                        <div>
+                            <div class="timeline-title" th:text="${act.text()}">Aktivitas</div>
+                            <div class="timeline-detail" th:text="${'Oleh ' + act.actorUsername()}">Oleh petugas</div>
+                        </div>
+                        <span class="timeline-meta tabular-nums" th:text="${act.timestampText()}">Waktu</span>
+                    </li>
+                </ul>
+            </article>
+        </section>
+
+        <!-- ADMIN System Status card (Section 5.4) -->
+        <section th:if="${summary.systemStatus() != null}" class="card mb-4" aria-labelledby="sys-status-heading">
+            <div class="section-head">
+                <div>
+                    <h2 id="sys-status-heading">Status Sistem</h2>
+                    <p class="field-hint">Ringkasan kesehatan platform dan akun aktif.</p>
+                </div>
+                <a th:href="@{/users}" class="btn btn-soft">Kelola Pengguna</a>
+            </div>
+            <div class="sys-grid mt-3">
+                <div class="card-soft">
+                    <span class="metric-label">Pengguna aktif</span>
+                    <div class="metric-value tabular-nums" th:text="${summary.systemStatus().activeUsers()}">0</div>
+                </div>
+                <div class="card-soft">
+                    <span class="metric-label">Login gagal (24 jam)</span>
+                    <div class="metric-value tabular-nums" th:text="${summary.systemStatus().failedLogins24h()}">0</div>
+                </div>
+                <div class="card-soft">
+                    <span class="metric-label">Batch data contoh</span>
+                    <div class="metric-value tabular-nums" th:text="${summary.systemStatus().sampleBatches()}">0</div>
+                </div>
+                <div class="card-soft">
+                    <span class="metric-label">Layanan AI</span>
+                    <div class="mt-2">
+                        <span th:replace="~{fragments/components :: statusBadge(${summary.systemStatus().aiConfigured()} ? 'ok' : 'warn', ${summary.systemStatus().aiConfigured()} ? 'Aktif' : 'Nonaktif')}"></span>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- DB-12 Floating Action Button -->
+        <button th:if="${summary.role().name() != 'PEMBINA' and !#lists.isEmpty(boxes) and !#lists.isEmpty(items)}"
+                type="button"
+                class="btn btn-accent fab-btn"
+                data-dialog-open="dialog-catat-pemakaian">
+            <th:block th:replace="~{fragments/icons :: icon('plus')}"></th:block>
+            <span>Catat Pemakaian</span>
+        </button>
+
+        <!-- Quick Usage Dialog (FEFO) -->
+        <dialog id="dialog-catat-pemakaian" class="sp-dialog" aria-labelledby="usage-dialog-title">
+            <div class="dialog-head">
+                <h2 id="usage-dialog-title">Catat Pemakaian Cepat</h2>
+                <button type="button" class="btn btn-ghost" data-dialog-close="true" aria-label="Tutup dialog">
+                    <th:block th:replace="~{fragments/icons :: icon('close')}"></th:block>
+                </button>
+            </div>
+            <form th:action="@{/actions/usage}" method="post" class="form-stack">
+                <div class="field">
+                    <label for="usage-box">Kotak P3K</label>
+                    <select id="usage-box" name="boxId" class="select" required>
+                        <option th:each="b : ${boxes}" th:value="${b.id()}" th:text="${b.code() + ' - ' + b.name()}">Kotak</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="usage-item">Item P3K</label>
+                    <select id="usage-item" name="itemId" class="select" required>
+                        <option th:each="it : ${items}" th:value="${it.id()}" th:text="${it.name() + ' (' + it.unit() + ')'}">Item</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="usage-qty">Jumlah dipakai</label>
+                    <input id="usage-qty" name="qty" type="number" min="1" max="50" value="1" class="input" required>
+                </div>
+                <div class="field">
+                    <label for="usage-reason">Kategori keperluan (tanpa nama penghuni)</label>
+                    <select id="usage-reason" name="reasonCategory" class="select">
+                        <option value="Luka ringan">Luka ringan</option>
+                        <option value="Demam">Demam</option>
+                        <option value="Sakit perut">Sakit perut</option>
+                        <option value="Cedera olahraga">Cedera olahraga</option>
+                        <option value="Keperluan umum">Keperluan umum</option>
+                    </select>
+                </div>
+                <div class="dialog-actions">
+                    <button type="button" class="btn btn-secondary" data-dialog-close="true">Batal</button>
+                    <button type="submit" class="btn btn-primary" data-busy-text="Menyimpan...">Simpan Pemakaian</button>
+                </div>
+            </form>
+        </dialog>
+
+        <!-- Report Issue Dialog -->
+        <dialog id="dialog-lapor-masalah" class="sp-dialog" aria-labelledby="report-dialog-title">
+            <div class="dialog-head">
+                <h2 id="report-dialog-title">Lapor Obat Habis atau Rusak</h2>
+                <button type="button" class="btn btn-ghost" data-dialog-close="true" aria-label="Tutup dialog">
+                    <th:block th:replace="~{fragments/icons :: icon('close')}"></th:block>
+                </button>
+            </div>
+            <form th:action="@{/actions/report-issue}" method="post" class="form-stack">
+                <div class="field">
+                    <label for="report-box">Kotak P3K</label>
+                    <select id="report-box" name="boxId" class="select" required>
+                        <option th:each="b : ${boxes}" th:value="${b.id()}" th:text="${b.code() + ' - ' + b.name()}">Kotak</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="report-item">Item yang dilaporkan</label>
+                    <select id="report-item" name="itemId" class="select" required>
+                        <option th:each="it : ${items}" th:value="${it.id()}" th:text="${it.name()}">Item</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="report-note">Keterangan singkat (tanpa nama pribadi)</label>
+                    <input id="report-note" name="note" type="text" class="input" maxlength="200" placeholder="contoh: kemasan robek atau stok habis" required>
+                </div>
+                <div class="dialog-actions">
+                    <button type="button" class="btn btn-secondary" data-dialog-close="true">Batal</button>
+                    <button type="submit" class="btn btn-primary" data-busy-text="Mengirim...">Kirim Laporan</button>
+                </div>
+            </form>
+        </dialog>
+
+        <!-- AI-3 Asisten Tanya Jawab Stok (Slide-over Drawer / Mobile Bottom Sheet) -->
+        <dialog id="dialog-asisten-ai"
+                class="sp-dialog sp-drawer-ai"
+                aria-labelledby="ai-dialog-title"
+                th:attr="data-auto-open=${aiOpen != null and aiOpen} ? 'true' : null">
+            <div class="ai-drawer-head">
+                <div class="ai-drawer-title-group">
+                    <div class="action-row">
+                        <span class="kpi-icon-badge kpi-icon-primary" aria-hidden="true">
+                            <th:block th:replace="~{fragments/icons :: icon('sparkles')}"></th:block>
+                        </span>
+                        <h2 id="ai-dialog-title">Asisten Tanya Jawab Stok</h2>
+                        <th:block th:if="${summary.ai() != null}">
+                            <span th:replace="~{fragments/components :: statusBadge(${summary.ai().enabled()} ? 'ok' : 'info', ${summary.ai().enabled()} ? 'AI Aktif' : 'Deterministik')}"></span>
+                        </th:block>
+                    </div>
+                    <p class="field-hint mt-1">
+                        Menjawab kondisi stok, kedaluwarsa, dan pengadaan langsung dari data kotak P3K.
+                    </p>
+                </div>
+                <button type="button" class="btn btn-ghost" data-dialog-close="true" aria-label="Tutup asisten AI">
+                    <th:block th:replace="~{fragments/icons :: icon('close')}"></th:block>
+                </button>
+            </div>
+
+            <div class="ai-drawer-body">
+                <div id="ai-chat-log" class="ai-chat-log" aria-live="polite">
+                    <div class="ai-bubble ai-bubble-assistant">
+                        <p>Halo! Pilih salah satu pertanyaan cepat di bawah atau tulis pertanyaan tentang stok, batch kedaluwarsa, atau kesiapan kotak P3K.</p>
+                    </div>
+
+                    <div th:if="${aiLastQuestion != null and !aiLastQuestion.isEmpty()}" class="ai-bubble ai-bubble-user">
+                        <p th:text="${aiLastQuestion}">Pertanyaan</p>
+                    </div>
+
+                    <div th:if="${aiLastAnswer != null}"
+                         class="ai-bubble ai-bubble-assistant"
+                         th:classappend="${aiLastAnswer.blockedMedical()} ? 'ai-bubble-warn' : ''">
+                        <p th:text="${aiLastAnswer.answer()}">Jawaban</p>
+                        <div class="ai-bubble-meta">
+                            <span class="ai-meta-tag"
+                                  th:text="${aiLastAnswer.blockedMedical()} ? 'Penjagaan Medis' : (${aiLastAnswer.aiGenerated()} ? 'AI Aktif' : 'Deterministik')">Deterministik</span>
+                            <span class="ai-meta-basis" th:text="${'Dasar data: ' + aiLastAnswer.basis()}">Dasar data</span>
+                        </div>
+                    </div>
+
+                    <div th:if="${aiError != null and !aiError.isEmpty()}" class="ai-bubble ai-bubble-assistant ai-bubble-warn">
+                        <p th:text="${aiError}">Galat</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="ai-drawer-suggestions" aria-label="Pertanyaan cepat">
+                <span class="ai-suggestions-label">Pertanyaan cepat</span>
+                <div class="ai-chips">
+                    <button th:each="sug : ${aiSuggestions}"
+                            type="button"
+                            class="btn btn-secondary ai-chip-btn"
+                            th:attr="data-ai-chip=${sug}"
+                            th:text="${sug}">Pertanyaan</button>
+                </div>
+            </div>
+
+            <div class="ai-drawer-foot">
+                <form id="ai-ask-form" th:action="@{/actions/ai-ask}" method="post" class="ai-ask-form">
+                    <div class="field full-width">
+                        <label for="ai-question-input" class="sr-only">Pertanyaan Anda</label>
+                        <input id="ai-question-input"
+                               name="question"
+                               type="text"
+                               class="input"
+                               maxlength="300"
+                               data-dialog-focus="true"
+                               placeholder="Contoh: Kotak mana yang paling butuh diisi?"
+                               required>
+                    </div>
+                    <button type="submit" class="btn btn-primary ai-submit-btn" data-busy-text="Menjawab...">Tanya</button>
+                </form>
+                <p class="ai-disclaimer">Hanya informasi persediaan kotak P3K. Tidak memberi diagnosis, dosis, atau saran medis.</p>
+            </div>
+        </dialog>
+    </th:block>
+</div>
+</body>
+</html>

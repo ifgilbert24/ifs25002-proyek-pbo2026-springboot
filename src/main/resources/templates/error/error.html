@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="id" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/shell :: head('Terjadi Kendala', 'Terjadi kendala sementara saat membuka halaman SiagaP3K.')}"></head>
+<body>
+<main class="auth-page">
+    <section class="auth-panel error-panel" aria-labelledby="error-title">
+        <div th:replace="~{fragments/components :: statusBadge('warn', 'Halaman tidak dapat dibuka')}"></div>
+        <h1 id="error-title">Terjadi kendala saat memproses permintaan</h1>
+        <p class="field-hint">
+            Halaman tidak ditemukan atau sedang mengalami gangguan sementara.
+        </p>
+        <a th:href="@{/}" class="btn btn-primary">Kembali ke Beranda</a>
+    </section>
+</main>
+</body>
+</html>

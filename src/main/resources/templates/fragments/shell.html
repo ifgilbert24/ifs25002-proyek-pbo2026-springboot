@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="id" xmlns:th="http://www.thymeleaf.org">
+<head th:fragment="head(pageTitle, pageDescription)">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" th:content="${pageDescription}">
+    <meta name="_csrf" th:if="${_csrf != null}" th:content="${_csrf.token}">
+    <meta name="_csrf_header" th:if="${_csrf != null}" th:content="${_csrf.headerName}">
+    <title th:text="${pageTitle + ' | SiagaP3K'}">SiagaP3K</title>
+    <link rel="icon" type="image/svg+xml" th:href="@{/favicon.svg}">
+    <link rel="stylesheet" th:href="@{/css/siagap3k.css}">
+    <script th:src="@{/js/theme-init.js}"></script>
+    <script th:src="@{/js/app.js}" defer></script>
+</head>
+<body>
+
+<div th:fragment="appShell(pageTitle, badgeCount, content)" class="app-shell" data-app-shell="true">
+    <a href="#konten-utama" class="skip-link">Lewati ke konten utama</a>
+
+    <aside class="sidebar" aria-label="Navigasi utama">
+        <div class="sidebar-top">
+            <div class="sidebar-brand-row">
+                <a th:href="@{/}" class="brand-lockup">
+                    <span class="brand-mark">
+                        <th:block th:replace="~{fragments/icons :: brandCross}"></th:block>
+                    </span>
+                    <span class="brand-name">SiagaP3K</span>
+                </a>
+                <button type="button"
+                        class="btn btn-ghost"
+                        data-sidebar-toggle="true"
+                        aria-expanded="true"
+                        aria-label="Ciutkan atau lebarkan bilah samping">
+                    <th:block th:replace="~{fragments/icons :: icon('sidebar')}"></th:block>
+                </button>
+            </div>
+
+            <nav class="sidebar-nav" aria-label="Menu utama">
+                <a th:href="@{/}"
+                   class="sidebar-link"
+                   th:classappend="${currentPath == '/'} ? 'is-active' : ''">
+                    <th:block th:replace="~{fragments/icons :: icon('home')}"></th:block>
+                    <span class="nav-label">Beranda</span>
+                    <span th:if="${badgeCount != null and badgeCount > 0}"
+                          class="nav-badge tabular-nums"
+                          th:text="${badgeCount}">0</span>
+                </a>
+                <a th:href="@{/#kondisi-kotak}" class="sidebar-link">
+                    <th:block th:replace="~{fragments/icons :: icon('box')}"></th:block>
+                    <span class="nav-label">Kotak P3K</span>
+                </a>
+                <a th:if="${currentUser != null and currentUser.role().name() != 'PENGHUNI'}"
+                   th:href="@{/#grafik-pemakaian}"
+                   class="sidebar-link">
+                    <th:block th:replace="~{fragments/icons :: icon('chart')}"></th:block>
+                    <span class="nav-label">Pemakaian</span>
+                </a>
+                <a th:if="${currentUser != null and currentUser.role().name() == 'ADMIN'}"
+                   th:href="@{/users}"
+                   class="sidebar-link"
+                   th:classappend="${#strings.startsWith(currentPath, '/users')} ? 'is-active' : ''">
+                    <th:block th:replace="~{fragments/icons :: icon('users')}"></th:block>
+                    <span class="nav-label">Pengguna</span>
+                </a>
+                <a th:href="@{/profile}"
+                   class="sidebar-link"
+                   th:classappend="${#strings.startsWith(currentPath, '/profile')} ? 'is-active' : ''">
+                    <th:block th:replace="~{fragments/icons :: icon('settings')}"></th:block>
+                    <span class="nav-label">Profil &amp; Setelan</span>
+                </a>
+            </nav>
+        </div>
+
+        <div class="sidebar-footer" th:if="${currentUser != null}">
+            <div class="sidebar-user-meta">
+                <strong th:text="${currentUser.displayName()}">Pengguna</strong>
+                <div class="field-hint" th:text="${currentUser.role().label()}">Peran</div>
+            </div>
+            <form th:action="@{/logout}" method="post">
+                <button type="submit" class="btn btn-secondary btn-block" data-busy-text="Keluar...">
+                    <th:block th:replace="~{fragments/icons :: icon('logout')}"></th:block>
+                    <span class="nav-label">Keluar</span>
+                </button>
+            </form>
+        </div>
+    </aside>
+
+    <div class="shell-main-wrap">
+        <header class="topbar">
+            <div class="topbar-left">
+                <a th:href="@{/}" class="brand-lockup topbar-brand-mobile">
+                    <span class="brand-mark">
+                        <th:block th:replace="~{fragments/icons :: brandCross}"></th:block>
+                    </span>
+                    <span class="brand-name">SiagaP3K</span>
+                </a>
+                <span class="topbar-title" th:text="${pageTitle}">Beranda</span>
+            </div>
+
+            <div th:if="${currentPath == '/'}" class="topbar-search">
+                <label for="dashboard-search" class="sr-only">Cari item atau kotak P3K</label>
+                <span class="search-icon">
+                    <th:block th:replace="~{fragments/icons :: icon('search')}"></th:block>
+                </span>
+                <input id="dashboard-search"
+                       type="search"
+                       class="input search-input"
+                       placeholder="Cari item atau kotak (Ctrl+K)"
+                       data-dashboard-search="true">
+            </div>
+
+            <div class="topbar-actions">
+                <button th:if="${currentPath == '/'}"
+                        type="button"
+                        class="btn btn-soft btn-ai-trigger"
+                        data-dialog-open="dialog-asisten-ai">
+                    <th:block th:replace="~{fragments/icons :: icon('sparkles')}"></th:block>
+                    <span>Tanya AI</span>
+                </button>
+                <a th:if="${badgeCount != null and badgeCount > 0 and currentUser != null and currentUser.role().name() != 'PENGHUNI'}"
+                   th:href="@{/#perlu-dicek}"
+                   class="btn btn-ghost bell-btn"
+                   th:aria-label="${badgeCount + ' tindakan perlu dicek'}">
+                    <th:block th:replace="~{fragments/icons :: icon('bell')}"></th:block>
+                    <span class="nav-badge tabular-nums" th:text="${badgeCount}">0</span>
+                </a>
+                <button type="button"
+                        class="btn btn-secondary"
+                        data-theme-toggle="true"
+                        aria-pressed="false"
+                        aria-label="Ganti tema tampilan">
+                    <th:block th:replace="~{fragments/icons :: icon('sun')}"></th:block>
+                    <span data-theme-label="true">Mode Terang</span>
+                </button>
+                <a th:if="${currentUser != null}"
+                   th:href="@{/profile}"
+                   class="user-pill"
+                   th:aria-label="${'Profil ' + currentUser.displayName() + ', ' + currentUser.role().label()}">
+                    <span class="user-avatar" th:text="${currentUser.initials()}">SP</span>
+                    <span class="user-pill-meta">
+                        <strong th:text="${currentUser.displayName()}">Pengguna</strong>
+                        <span th:text="${currentUser.role().label()}">Peran</span>
+                    </span>
+                </a>
+            </div>
+        </header>
+
+        <main id="konten-utama" class="main-content">
+            <th:block th:replace="${content}"></th:block>
+        </main>
+    </div>
+
+    <nav class="bottom-nav" aria-label="Navigasi ponsel">
+        <a th:href="@{/}"
+           class="bottom-nav-link"
+           th:classappend="${currentPath == '/'} ? 'is-active' : ''">
+            <th:block th:replace="~{fragments/icons :: icon('home')}"></th:block>
+            <span>Beranda</span>
+        </a>
+        <a th:href="@{/#kondisi-kotak}" class="bottom-nav-link">
+            <th:block th:replace="~{fragments/icons :: icon('box')}"></th:block>
+            <span>Kotak</span>
+        </a>
+        <button th:if="${currentPath == '/' and currentUser != null and currentUser.role().name() != 'PEMBINA'}"
+                type="button"
+                class="bottom-nav-cta"
+                data-dialog-open="dialog-catat-pemakaian">
+            <th:block th:replace="~{fragments/icons :: icon('plus')}"></th:block>
+            <span>Catat</span>
+        </button>
+        <a th:if="${currentUser != null and currentUser.role().name() == 'ADMIN'}"
+           th:href="@{/users}"
+           class="bottom-nav-link"
+           th:classappend="${#strings.startsWith(currentPath, '/users')} ? 'is-active' : ''">
+            <th:block th:replace="~{fragments/icons :: icon('users')}"></th:block>
+            <span>Pengguna</span>
+        </a>
+        <a th:href="@{/profile}"
+           class="bottom-nav-link"
+           th:classappend="${#strings.startsWith(currentPath, '/profile')} ? 'is-active' : ''">
+            <th:block th:replace="~{fragments/icons :: icon('settings')}"></th:block>
+            <span>Profil</span>
+        </a>
+    </nav>
+</div>
+
+</body>
+</html>

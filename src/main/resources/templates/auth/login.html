@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="id" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/shell :: head('Masuk', 'Masuk ke SiagaP3K untuk memantau stok obat P3K asrama dan rekomendasi pengadaan.')}"></head>
+<body>
+<div class="login-shell">
+    <a href="#form-masuk" class="skip-link">Lewati ke formulir masuk</a>
+
+    <aside class="login-hero" aria-label="Pengenalan SiagaP3K">
+        <div class="login-hero-inner">
+            <a th:href="@{/login}" class="hero-brand">
+                <span class="hero-brand-mark">
+                    <th:block th:replace="~{fragments/icons :: brandCross}"></th:block>
+                </span>
+                <span class="brand-name">SiagaP3K</span>
+            </a>
+
+            <div class="login-hero-copy">
+                <h1>Stok P3K aman, asrama tenang.</h1>
+                <ul class="hero-points">
+                    <li>
+                        <th:block th:replace="~{fragments/icons :: icon('check')}"></th:block>
+                        <span>Pantau stok dan tanggal kedaluwarsa tiap kotak</span>
+                    </li>
+                    <li>
+                        <th:block th:replace="~{fragments/icons :: icon('check')}"></th:block>
+                        <span>Rekomendasi pembelian ulang berbasis data pemakaian</span>
+                    </li>
+                    <li>
+                        <th:block th:replace="~{fragments/icons :: icon('check')}"></th:block>
+                        <span>Catat pemakaian dalam hitungan detik tanpa nama penghuni</span>
+                    </li>
+                </ul>
+            </div>
+
+            <div class="login-hero-footer">
+                <div class="login-hero-illu">
+                    <th:block th:replace="~{fragments/icons :: icon('hero-box')}"></th:block>
+                </div>
+                <p class="hero-copyright">&copy; 2026 SiagaP3K</p>
+            </div>
+        </div>
+    </aside>
+
+    <main id="form-masuk" class="login-main">
+        <div class="login-topbar">
+            <button type="button"
+                    class="btn btn-secondary"
+                    data-theme-toggle="true"
+                    aria-pressed="false"
+                    aria-label="Ganti tema tampilan">
+                <th:block th:replace="~{fragments/icons :: icon('sun')}"></th:block>
+                <span data-theme-label="true">Mode Terang</span>
+            </button>
+        </div>
+
+        <section class="login-card" aria-labelledby="login-title">
+            <div>
+                <h2 id="login-title">Selamat datang kembali</h2>
+                <p class="field-hint mt-1">Masuk untuk memantau stok P3K asrama.</p>
+            </div>
+
+            <form th:action="@{/login}" method="post" class="form-stack" data-login-form="true" novalidate>
+                <div class="field">
+                    <label for="username">Nama pengguna atau email</label>
+                    <div class="input-icon-wrap">
+                        <span class="input-icon-left">
+                            <th:block th:replace="~{fragments/icons :: icon('user')}"></th:block>
+                        </span>
+                        <input id="username"
+                               name="username"
+                               type="text"
+                               class="input input-with-left"
+                               th:value="${lastUsername}"
+                               autocomplete="username"
+                               placeholder="contoh: petugas atau email"
+                               autofocus
+                               required>
+                    </div>
+                    <p id="username-error" class="field-error" role="status" hidden></p>
+                </div>
+
+                <div class="field">
+                    <label for="password">Kata sandi</label>
+                    <div class="input-icon-wrap">
+                        <span class="input-icon-left">
+                            <th:block th:replace="~{fragments/icons :: icon('lock')}"></th:block>
+                        </span>
+                        <input id="password"
+                               name="password"
+                               type="password"
+                               class="input input-with-both"
+                               autocomplete="current-password"
+                               placeholder="Masukkan kata sandi"
+                               data-capslock-target="capslock-warning"
+                               required>
+                        <button type="button"
+                                class="input-icon-btn"
+                                data-password-toggle="password"
+                                aria-pressed="false"
+                                aria-label="Tampilkan kata sandi">
+                            <th:block th:replace="~{fragments/icons :: icon('eye')}"></th:block>
+                        </button>
+                    </div>
+                    <p id="password-error" class="field-error" role="status" hidden></p>
+                    <p id="capslock-warning" class="capslock-hint" role="status" hidden>
+                        <th:block th:replace="~{fragments/icons :: icon('alert')}"></th:block>
+                        <span>Caps Lock aktif</span>
+                    </p>
+                </div>
+
+                <div class="login-aux-row">
+                    <label class="checkbox-label" for="remember-me">
+                        <input id="remember-me" type="checkbox" name="rememberMe">
+                        <span>Ingat saya</span>
+                    </label>
+                    <button type="button" class="link-btn" data-dialog-open="dialog-lupa-sandi">
+                        Lupa kata sandi?
+                    </button>
+                </div>
+
+                <div th:if="${errorMessage != null}"
+                     class="banner"
+                     th:classappend="${loginLocked} ? 'banner-info' : 'banner-danger'"
+                     role="alert">
+                    <th:block th:replace="~{fragments/icons :: icon(${loginLocked} ? 'info' : 'alert')}"></th:block>
+                    <span th:text="${errorMessage}">Nama pengguna atau kata sandi tidak cocok.</span>
+                </div>
+                <div th:if="${successMessage != null}" class="banner banner-ok" role="status">
+                    <th:block th:replace="~{fragments/icons :: icon('check')}"></th:block>
+                    <span th:text="${successMessage}">Berhasil.</span>
+                </div>
+                <div th:if="${infoMessage != null}" class="banner banner-info" role="status">
+                    <th:block th:replace="~{fragments/icons :: icon('info')}"></th:block>
+                    <span th:text="${infoMessage}">Informasi.</span>
+                </div>
+
+                <button type="submit"
+                        class="btn btn-primary btn-block btn-lg"
+                        th:disabled="${loginLocked}"
+                        data-busy-text="Memeriksa...">
+                    Masuk
+                </button>
+            </form>
+
+            <div th:if="${demoEnabled}" class="login-divider">
+                <span>atau</span>
+            </div>
+
+            <form th:if="${demoEnabled}" th:action="@{/login/demo}" method="post">
+                <button type="submit" class="btn btn-secondary btn-block btn-lg" data-busy-text="Membuka demo...">
+                    Coba akun demo
+                </button>
+            </form>
+
+            <p class="field-hint login-register-row">
+                Penghuni baru asrama?
+                <a th:href="@{/register}" class="text-link">Daftar akun penghuni</a>
+            </p>
+        </section>
+    </main>
+
+    <dialog id="dialog-lupa-sandi" class="sp-dialog" aria-labelledby="lupa-sandi-title">
+        <div class="dialog-head">
+            <h2 id="lupa-sandi-title">Lupa kata sandi?</h2>
+            <button type="button" class="btn btn-ghost" data-dialog-close="true" aria-label="Tutup dialog">
+                <th:block th:replace="~{fragments/icons :: icon('close')}"></th:block>
+            </button>
+        </div>
+        <p class="field-hint">
+            Demi keamanan akun asrama, pemulihan kata sandi dilakukan oleh Admin Sistem.
+            Hubungi pengurus atau Admin Asrama untuk mengatur ulang kata sandi akun Anda.
+        </p>
+        <div class="dialog-actions mt-4">
+            <button type="button" class="btn btn-primary" data-dialog-close="true">Mengerti</button>
+        </div>
+    </dialog>
+</div>
+</body>
+</html>
