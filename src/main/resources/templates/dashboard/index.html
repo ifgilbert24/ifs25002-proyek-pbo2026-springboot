@@ -303,14 +303,14 @@
                     <div class="action-row">
                         <form th:action="@{/actions/ai-feedback}" method="post">
                             <input type="hidden" name="helpful" value="true">
-                            <button type="submit" class="btn btn-secondary" aria-label="Ringkasan membantu">
+                            <button type="submit" class="btn btn-secondary" aria-label="Ya, ringkasan membantu">
                                 <th:block th:replace="~{fragments/icons :: icon('thumb-up')}"></th:block>
                                 <span>Ya</span>
                             </button>
                         </form>
                         <form th:action="@{/actions/ai-feedback}" method="post">
                             <input type="hidden" name="helpful" value="false">
-                            <button type="submit" class="btn btn-secondary" aria-label="Ringkasan perlu diperbaiki">
+                            <button type="submit" class="btn btn-secondary" aria-label="Belum, ringkasan perlu diperbaiki">
                                 <th:block th:replace="~{fragments/icons :: icon('thumb-down')}"></th:block>
                                 <span>Belum</span>
                             </button>

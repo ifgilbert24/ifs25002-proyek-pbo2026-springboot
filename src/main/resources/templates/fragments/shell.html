@@ -128,15 +128,14 @@
                         class="btn btn-secondary"
                         data-theme-toggle="true"
                         aria-pressed="false"
-                        aria-label="Ganti tema tampilan">
+                        aria-label="Mode Terang, ganti ke mode gelap">
                     <th:block th:replace="~{fragments/icons :: icon('sun')}"></th:block>
                     <span data-theme-label="true">Mode Terang</span>
                 </button>
                 <a th:if="${currentUser != null}"
                    th:href="@{/profile}"
-                   class="user-pill"
-                   th:aria-label="${'Profil ' + currentUser.displayName() + ', ' + currentUser.role().label()}">
-                    <span class="user-avatar" th:text="${currentUser.initials()}">SP</span>
+                   class="user-pill">
+                    <span class="user-avatar" aria-hidden="true" th:text="${currentUser.initials()}">SP</span>
                     <span class="user-pill-meta">
                         <strong th:text="${currentUser.displayName()}">Pengguna</strong>
                         <span th:text="${currentUser.role().label()}">Peran</span>

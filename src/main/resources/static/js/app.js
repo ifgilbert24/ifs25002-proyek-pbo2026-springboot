@@ -28,7 +28,7 @@
         document.querySelectorAll("[data-theme-toggle]").forEach(function (btn) {
             var isDark = resolved === "dark";
             btn.setAttribute("aria-pressed", String(isDark));
-            btn.setAttribute("aria-label", isDark ? "Ganti ke mode terang" : "Ganti ke mode gelap");
+            btn.setAttribute("aria-label", isDark ? "Mode Gelap, ganti ke mode terang" : "Mode Terang, ganti ke mode gelap");
             var labelEl = btn.querySelector("[data-theme-label]");
             if (labelEl) {
                 labelEl.textContent = isDark ? "Mode Gelap" : "Mode Terang";
