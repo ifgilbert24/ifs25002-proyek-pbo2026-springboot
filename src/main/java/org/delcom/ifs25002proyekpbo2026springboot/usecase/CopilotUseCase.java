@@ -403,7 +403,7 @@ public class CopilotUseCase {
         if (summary.tasks().isEmpty()) {
             return boxMsg;
         }
-        DashboardSummary.DashboardTask first = summary.tasks().getFirst();
+        DashboardSummary.DashboardTask first = summary.tasks().get(0);
         return boxMsg + " Prioritas terdekat: " + first.itemName() + " di " + first.boxCode() + " (" + first.reason() + ").";
     }
 }

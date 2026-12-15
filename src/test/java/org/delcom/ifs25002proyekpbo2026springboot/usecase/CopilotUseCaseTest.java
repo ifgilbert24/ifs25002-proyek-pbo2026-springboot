@@ -72,7 +72,7 @@ class CopilotUseCaseTest {
         assertThat(answer.answer()).contains("Plester").contains("A1");
         assertThat(answer.basis()).contains("1 kotak");
         // Audit log must never store raw prompt text (PRD 7.5).
-        assertThat(audits.getFirst().detail()).doesNotContain("budi@asrama.ac.id");
+        assertThat(audits.get(0).detail()).doesNotContain("budi@asrama.ac.id");
     }
 
     @Test

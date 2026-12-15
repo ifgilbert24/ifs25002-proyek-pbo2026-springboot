@@ -11,6 +11,8 @@ import org.delcom.ifs25002proyekpbo2026springboot.domain.port.UserRepository;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,7 +37,7 @@ class AuthUseCaseTest {
         assertThat(created.active()).isTrue();
         assertThat(created.passwordHash()).isEqualTo("HASH:rahasia12345");
         assertThat(repos.audits).hasSize(1);
-        assertThat(repos.audits.getFirst().action()).isEqualTo("USER_REGISTER");
+        assertThat(repos.audits.get(0).action()).isEqualTo("USER_REGISTER");
     }
 
     @Test
@@ -106,7 +108,7 @@ class AuthUseCaseTest {
 
         @Override
         public List<User> findAllOrderByCreatedAtDesc() {
-            return users.values().stream().toList().reversed();
+            return reversedCopy(users.values());
         }
 
         @Override
@@ -157,12 +159,18 @@ class AuthUseCaseTest {
 
         @Override
         public List<AuditLog> findRecent(int limit) {
-            return audits.reversed().stream().limit(limit).toList();
+            return reversedCopy(audits).stream().limit(limit).toList();
         }
 
         @Override
         public List<AuditLog> findRecentByActor(String username, int limit) {
-            return audits.reversed().stream().filter(a -> a.actorUsername().equals(username)).limit(limit).toList();
+            return reversedCopy(audits).stream().filter(a -> a.actorUsername().equals(username)).limit(limit).toList();
+        }
+
+        private static <T> List<T> reversedCopy(Collection<T> source) {
+            List<T> copy = new ArrayList<>(source);
+            Collections.reverse(copy);
+            return copy;
         }
     }
 }

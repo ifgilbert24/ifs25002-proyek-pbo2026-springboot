@@ -71,6 +71,6 @@ class UserAdminUseCaseTest {
         assertThat(adminFeed).hasSize(2);
         assertThat(pembinaFeed).hasSize(2);
         assertThat(penghuniFeed).hasSize(1);
-        assertThat(penghuniFeed.getFirst().actorUsername()).isEqualTo("penghuni");
+        assertThat(penghuniFeed.get(0).actorUsername()).isEqualTo("penghuni");
     }
 }

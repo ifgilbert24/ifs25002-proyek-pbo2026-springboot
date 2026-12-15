@@ -78,8 +78,8 @@ class DashboardUseCaseTest {
         DashboardUseCase useCase = new DashboardUseCase(store, store, store);
         useCase.seedSampleInventoryIfEmpty(true);
 
-        Box firstBox = useCase.listBoxes().getFirst();
-        Item firstItem = useCase.listItems().getFirst();
+        Box firstBox = useCase.listBoxes().get(0);
+        Item firstItem = useCase.listItems().get(0);
 
         // Quick usage happy path + validation/auth checks.
         useCase.recordQuickUsage(PENGHUNI, firstBox.id(), firstItem.id(), 1, "");
