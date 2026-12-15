@@ -16,17 +16,21 @@ import java.util.Optional;
 
 @Repository
 public class JdbcUserRepository implements UserRepository {
+    private static final String COL_USERNAME = "username";
+    private static final String COL_EMAIL = "email";
+    private static final String COL_ACTIVE = "active";
+
     private static final RowMapper<User> USER_MAPPER = (rs, rowNum) -> {
         Timestamp ts = rs.getTimestamp("created_at");
         Instant createdAt = ts != null ? ts.toInstant() : Instant.now();
         return new User(
                 rs.getLong("id"),
-                rs.getString("username"),
-                rs.getString("email"),
+                rs.getString(COL_USERNAME),
+                rs.getString(COL_EMAIL),
                 rs.getString("display_name"),
                 rs.getString("password_hash"),
                 Role.valueOf(rs.getString("role")),
-                rs.getBoolean("active"),
+                rs.getBoolean(COL_ACTIVE),
                 createdAt
         );
     };
@@ -44,7 +48,7 @@ public class JdbcUserRepository implements UserRepository {
                 FROM users
                 WHERE username = :username
                 """)
-                .param("username", username)
+                .param(COL_USERNAME, username)
                 .query(USER_MAPPER)
                 .optional();
     }
@@ -87,7 +91,7 @@ public class JdbcUserRepository implements UserRepository {
     @Override
     public boolean existsByUsername(String username) {
         Long count = jdbcClient.sql("SELECT COUNT(*) FROM users WHERE username = :username")
-                .param("username", username)
+                .param(COL_USERNAME, username)
                 .query(Long.class)
                 .single();
         return count != null && count > 0;
@@ -99,7 +103,7 @@ public class JdbcUserRepository implements UserRepository {
             return false;
         }
         Long count = jdbcClient.sql("SELECT COUNT(*) FROM users WHERE email = :email")
-                .param("email", email)
+                .param(COL_EMAIL, email)
                 .query(Long.class)
                 .single();
         return count != null && count > 0;
@@ -112,12 +116,12 @@ public class JdbcUserRepository implements UserRepository {
                 INSERT INTO users (username, email, display_name, password_hash, role, active, created_at)
                 VALUES (:username, :email, :displayName, :passwordHash, :role, :active, :createdAt)
                 """)
-                .param("username", user.username())
-                .param("email", user.email())
+                .param(COL_USERNAME, user.username())
+                .param(COL_EMAIL, user.email())
                 .param("displayName", user.displayName())
                 .param("passwordHash", user.passwordHash())
                 .param("role", user.role().name())
-                .param("active", user.active())
+                .param(COL_ACTIVE, user.active())
                 .param("createdAt", Timestamp.from(user.createdAt()))
                 .update(keyHolder, "id");
 
@@ -138,7 +142,7 @@ public class JdbcUserRepository implements UserRepository {
     @Override
     public void updateActive(Long id, boolean active) {
         jdbcClient.sql("UPDATE users SET active = :active WHERE id = :id")
-                .param("active", active)
+                .param(COL_ACTIVE, active)
                 .param("id", id)
                 .update();
     }

@@ -15,6 +15,7 @@ import org.springframework.security.web.authentication.WebAuthenticationDetails;
 import org.springframework.stereotype.Component;
 
 import java.util.Locale;
+import java.util.UUID;
 
 @Component
 public class Siagap3kAuthenticationProvider implements AuthenticationProvider {
@@ -37,7 +38,7 @@ public class Siagap3kAuthenticationProvider implements AuthenticationProvider {
         this.rateLimiter = rateLimiter;
         this.authUseCase = authUseCase;
         // Precomputed dummy hash keeps BCrypt work uniform when username does not exist (PRD 3.6).
-        this.dummyHash = passwordHasher.hash("uniform-timing-dummy-password-siagap3k");
+        this.dummyHash = passwordHasher.hash(UUID.randomUUID().toString());
     }
 
     @Override

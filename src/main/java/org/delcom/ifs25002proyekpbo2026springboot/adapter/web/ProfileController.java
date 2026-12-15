@@ -25,6 +25,9 @@ import java.util.Locale;
 
 @Controller
 public class ProfileController {
+    private static final String REDIRECT_PROFILE = "redirect:/profile";
+    private static final String ATTR_TOAST_SUCCESS = "toastSuccess";
+    private static final String ATTR_TOAST_ERROR = "toastError";
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter
             .ofPattern("dd MMM yyyy, HH:mm", Locale.forLanguageTag("id-ID"))
             .withZone(ZoneId.systemDefault());
@@ -52,7 +55,7 @@ public class ProfileController {
     @GetMapping("/profile")
     public String profile(Authentication authentication, Model model) {
         Siagap3kPrincipal principal = (Siagap3kPrincipal) authentication.getPrincipal();
-        List<AuditLog> logs = userAdminUseCase.listRecentAudit(principal.toDomainUser("session-placeholder"), 10);
+        List<AuditLog> logs = userAdminUseCase.listRecentAudit(principal.toDomainUser(), 10);
         List<AuditRowView> auditViews = logs.stream()
                 .map(l -> new AuditRowView(l.action(), l.actorUsername(), l.detail(), TIME_FORMATTER.format(l.createdAt())))
                 .toList();
@@ -73,8 +76,8 @@ public class ProfileController {
     ) {
         Siagap3kPrincipal principal = (Siagap3kPrincipal) authentication.getPrincipal();
         if (!newPassword.equals(confirmPassword)) {
-            redirectAttributes.addFlashAttribute("toastError", "Konfirmasi kata sandi baru tidak cocok.");
-            return "redirect:/profile";
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_ERROR, "Konfirmasi kata sandi baru tidak cocok.");
+            return REDIRECT_PROFILE;
         }
         try {
             authUseCase.changePassword(
@@ -84,35 +87,35 @@ public class ProfileController {
                     currentPassword,
                     newPassword
             );
-            redirectAttributes.addFlashAttribute("toastSuccess", "Kata sandi berhasil diperbarui.");
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_SUCCESS, "Kata sandi berhasil diperbarui.");
         } catch (DomainValidationException ex) {
-            redirectAttributes.addFlashAttribute("toastError", ex.getMessage());
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_ERROR, ex.getMessage());
         }
-        return "redirect:/profile";
+        return REDIRECT_PROFILE;
     }
 
     @PostMapping("/actions/sample-data/reset")
     public String resetSampleData(Authentication authentication, RedirectAttributes redirectAttributes) {
         Siagap3kPrincipal principal = (Siagap3kPrincipal) authentication.getPrincipal();
         try {
-            dashboardUseCase.resetSampleData(principal.toDomainUser("session-placeholder"));
-            redirectAttributes.addFlashAttribute("toastSuccess", "Data contoh P3K berhasil dibuat ulang.");
+            dashboardUseCase.resetSampleData(principal.toDomainUser());
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_SUCCESS, "Data contoh P3K berhasil dibuat ulang.");
         } catch (ForbiddenActionException ex) {
-            redirectAttributes.addFlashAttribute("toastError", ex.getMessage());
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_ERROR, ex.getMessage());
         }
-        return "redirect:/profile";
+        return REDIRECT_PROFILE;
     }
 
     @PostMapping("/actions/sample-data/clear")
     public String clearSampleData(Authentication authentication, RedirectAttributes redirectAttributes) {
         Siagap3kPrincipal principal = (Siagap3kPrincipal) authentication.getPrincipal();
         try {
-            dashboardUseCase.clearSampleData(principal.toDomainUser("session-placeholder"));
-            redirectAttributes.addFlashAttribute("toastSuccess", "Seluruh data contoh berhasil dihapus.");
+            dashboardUseCase.clearSampleData(principal.toDomainUser());
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_SUCCESS, "Seluruh data contoh berhasil dihapus.");
         } catch (ForbiddenActionException ex) {
-            redirectAttributes.addFlashAttribute("toastError", ex.getMessage());
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_ERROR, ex.getMessage());
         }
-        return "redirect:/profile";
+        return REDIRECT_PROFILE;
     }
 
     @GetMapping("/akses-ditolak")

@@ -24,6 +24,9 @@ import java.util.Locale;
 @Controller
 @RequestMapping("/users")
 public class AdminUserController {
+    private static final String REDIRECT_USERS = "redirect:/users";
+    private static final String ATTR_TOAST_SUCCESS = "toastSuccess";
+    private static final String ATTR_TOAST_ERROR = "toastError";
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter
             .ofPattern("dd MMM yyyy", Locale.forLanguageTag("id-ID"))
             .withZone(ZoneId.systemDefault());
@@ -81,7 +84,7 @@ public class AdminUserController {
         try {
             Role targetRole = parseRole(role);
             User created = userAdminUseCase.createUser(
-                    principal.toDomainUser("session-placeholder"),
+                    principal.toDomainUser(),
                     username,
                     email,
                     displayName,
@@ -89,18 +92,18 @@ public class AdminUserController {
                     targetRole
             );
             redirectAttributes.addFlashAttribute(
-                    "toastSuccess",
+                    ATTR_TOAST_SUCCESS,
                     "Akun '" + created.username() + "' (" + created.role().label() + ") berhasil dibuat."
             );
         } catch (DomainValidationException | DuplicateUsernameException ex) {
-            redirectAttributes.addFlashAttribute("toastError", ex.getMessage());
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_ERROR, ex.getMessage());
             redirectAttributes.addFlashAttribute("formOpen", true);
             redirectAttributes.addFlashAttribute("draftUsername", username);
             redirectAttributes.addFlashAttribute("draftEmail", email);
             redirectAttributes.addFlashAttribute("draftDisplayName", displayName);
             redirectAttributes.addFlashAttribute("draftRole", role);
         }
-        return "redirect:/users";
+        return REDIRECT_USERS;
     }
 
     @PostMapping("/{id}/status")
@@ -111,15 +114,15 @@ public class AdminUserController {
     ) {
         Siagap3kPrincipal principal = (Siagap3kPrincipal) authentication.getPrincipal();
         try {
-            User updated = userAdminUseCase.toggleUserActive(principal.toDomainUser("session-placeholder"), id);
+            User updated = userAdminUseCase.toggleUserActive(principal.toDomainUser(), id);
             redirectAttributes.addFlashAttribute(
-                    "toastSuccess",
+                    ATTR_TOAST_SUCCESS,
                     "Status akun '" + updated.username() + "' diubah menjadi " + (updated.active() ? "Aktif." : "Nonaktif.")
             );
         } catch (DomainValidationException ex) {
-            redirectAttributes.addFlashAttribute("toastError", ex.getMessage());
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_ERROR, ex.getMessage());
         }
-        return "redirect:/users";
+        return REDIRECT_USERS;
     }
 
     private Role parseRole(String raw) {

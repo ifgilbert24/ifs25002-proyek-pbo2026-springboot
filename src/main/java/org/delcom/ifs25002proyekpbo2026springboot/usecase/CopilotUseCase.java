@@ -28,12 +28,18 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 public class CopilotUseCase {
     private static final int MAX_QUESTIONS_PER_MINUTE = 20;
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter
             .ofPattern("d MMM yyyy", Locale.forLanguageTag("id-ID"));
+    private static final String INTENT_EXPIRY = "kedaluwarsa";
+    private static final String INTENT_PROCUREMENT = "pengadaan";
+    private static final String INTENT_USAGE = "pemakaian";
+    private static final String INTENT_BOX = "kotak";
+    private static final String WORD_FROM = " dari ";
 
     private static final String SYSTEM_PROMPT = """
             Anda adalah asisten persediaan kotak P3K asrama SiagaP3K.
@@ -103,23 +109,25 @@ public class CopilotUseCase {
         List<Box> boxes = inventoryRepository.findAllBoxes();
         List<Batch> batches = inventoryRepository.findAllBatches();
 
-        DashboardSummary full = HealthCalculator.calculate(
+        HealthCalculator.MetricContext ctx = new HealthCalculator.MetricContext(
                 today,
                 zoneId,
                 12,
                 "",
+                aiEnabledSupplier.getAsBoolean(),
+                0L,
+                0L
+        );
+        HealthCalculator.InventoryData data = new HealthCalculator.InventoryData(
                 items,
                 boxes,
                 inventoryRepository.findAllBoxStandards(),
                 batches,
                 inventoryRepository.findTransactionsSince(today.minusWeeks(12).atStartOfDay(zoneId).toInstant()),
                 inventoryRepository.findRecentTransactions(10),
-                inventoryRepository.findAllProcurements(),
-                aiEnabledSupplier.getAsBoolean(),
-                0L,
-                0L,
-                inventoryRepository.countSampleBatches()
+                inventoryRepository.findAllProcurements()
         );
+        DashboardSummary full = HealthCalculator.calculate(ctx, data, inventoryRepository.countSampleBatches());
         DashboardSummary scoped = HealthCalculator.sliceForRole(full, actor.role(), actor.username());
 
         String intent = detectIntent(sanitized);
@@ -134,9 +142,9 @@ public class CopilotUseCase {
             String userPrompt = "Peran penanya: " + actor.role().label() + "\n"
                     + "Pertanyaan: " + sanitized + "\n\n"
                     + "Konteks data terverifikasi:\n" + factsContext;
-            Optional<String> llmOpt = aiGateway.complete(SYSTEM_PROMPT, userPrompt);
-            if (llmOpt.isPresent()) {
-                String candidate = AiGuardrail.stripMarkdownFormatting(llmOpt.get());
+            String rawReply = aiGateway.complete(SYSTEM_PROMPT, userPrompt).orElse(null);
+            if (rawReply != null) {
+                String candidate = AiGuardrail.stripMarkdownFormatting(rawReply);
                 if (!AiGuardrail.containsMedicalAdvice(candidate)
                         && !AiGuardrail.hasUngroundedNumbers(candidate, factsContext)) {
                     finalAnswer = candidate;
@@ -196,22 +204,31 @@ public class CopilotUseCase {
 
     private String detectIntent(String question) {
         String lower = question.toLowerCase(Locale.ROOT);
-        if (lower.contains("kedaluwarsa") || lower.contains("kadaluarsa") || lower.contains("expired")) {
-            return "kedaluwarsa";
+        if (containsAny(lower, INTENT_EXPIRY, "kadaluarsa", "expired")) {
+            return INTENT_EXPIRY;
         }
-        if (lower.contains("setuju") || lower.contains("anggaran") || lower.contains("biaya") || lower.contains("pengadaan")) {
-            return "pengadaan";
+        if (containsAny(lower, "setuju", "anggaran", "biaya", INTENT_PROCUREMENT)) {
+            return INTENT_PROCUREMENT;
         }
-        if (lower.contains("sering") || lower.contains("terbanyak") || lower.contains("pakai") || lower.contains("pemakaian")) {
-            return "pemakaian";
+        if (containsAny(lower, "sering", "terbanyak", "pakai", INTENT_USAGE)) {
+            return INTENT_USAGE;
         }
-        if (lower.contains("kotak") || lower.contains("lokasi")) {
-            return "kotak";
+        if (containsAny(lower, INTENT_BOX, "lokasi")) {
+            return INTENT_BOX;
         }
-        if (lower.contains("habis") || lower.contains("menipis") || lower.contains("kurang") || lower.contains("isi")) {
+        if (containsAny(lower, "habis", "menipis", "kurang", "isi")) {
             return "stok_kurang";
         }
         return "ringkasan";
+    }
+
+    private static boolean containsAny(String haystack, String... needles) {
+        for (String needle : needles) {
+            if (haystack.contains(needle)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String buildFactsContext(
@@ -224,7 +241,7 @@ public class CopilotUseCase {
     ) {
         StringBuilder sb = new StringBuilder();
         sb.append("Kesehatan stok: ").append(summary.health().percent()).append("% (")
-                .append(summary.health().safePairs()).append(" dari ")
+                .append(summary.health().safePairs()).append(WORD_FROM)
                 .append(summary.health().totalPairs()).append(" item wajib aman).\n");
 
         sb.append("Kondisi kotak: ");
@@ -240,8 +257,8 @@ public class CopilotUseCase {
         if (summary.kpis() != null) {
             sb.append("KPI: habis=").append(summary.kpis().out().value())
                     .append(", menipis=").append(summary.kpis().low().value())
-                    .append(", segera kedaluwarsa 30 hari=").append(summary.kpis().expiringSoon().value())
-                    .append(", rekomendasi pengadaan=").append(summary.kpis().procurement().items())
+                    .append(", segera ").append(INTENT_EXPIRY).append(" 30 hari=").append(summary.kpis().expiringSoon().value())
+                    .append(", rekomendasi ").append(INTENT_PROCUREMENT).append("=").append(summary.kpis().procurement().items())
                     .append(" item (estimasi Rp ").append(summary.kpis().procurement().estimatedCost()).append(").\n");
         }
 
@@ -254,20 +271,11 @@ public class CopilotUseCase {
             sb.append(".\n");
         }
 
-        Map<Long, Item> itemMap = items.stream().collect(Collectors.toMap(Item::id, i -> i));
-        Map<Long, Box> boxMap = boxes.stream().collect(Collectors.toMap(Box::id, b -> b));
-        List<String> expList = batches.stream()
-                .filter(b -> b.qtyRemaining() > 0 && !b.expiryDate().isAfter(today.plusDays(30)))
-                .limit(5)
-                .map(b -> {
-                    Item it = itemMap.get(b.itemId());
-                    Box bx = boxMap.get(b.boxId());
-                    return (it != null ? it.name() : "Item") + " di " + (bx != null ? bx.code() : "-")
-                            + " (sisa " + b.qtyRemaining() + ", kedaluwarsa " + b.expiryDate().format(DATE_FMT) + ")";
-                })
-                .toList();
+        Map<Long, Item> itemMap = items.stream().collect(Collectors.toMap(Item::id, Function.identity()));
+        Map<Long, Box> boxMap = boxes.stream().collect(Collectors.toMap(Box::id, Function.identity()));
+        List<String> expList = findExpiringBatchLines(today, batches, itemMap, boxMap);
         if (!expList.isEmpty()) {
-            sb.append("Batch kedaluwarsa/segera (<=30 hari, total ").append(expList.size()).append("): ")
+            sb.append("Batch ").append(INTENT_EXPIRY).append("/segera (<=30 hari, total ").append(expList.size()).append("): ")
                     .append(String.join("; ", expList)).append(".\n");
         }
 
@@ -299,77 +307,104 @@ public class CopilotUseCase {
             List<Batch> batches
     ) {
         if (summary.emptyInventory()) {
-            return "Belum ada data kotak atau batch stok P3K yang tersimpan saat ini.";
+            return "Belum ada data " + INTENT_BOX + " atau batch stok P3K yang tersimpan saat ini.";
         }
         if (role == Role.PENGHUNI) {
-            if ("pengadaan".equals(intent)) {
-                return "Informasi biaya dan pengadaan hanya tersedia untuk Petugas P3K, Pembina, dan Admin. "
-                        + "Sebagai penghuni, Anda dapat memantau kesiapan kotak atau melaporkan obat yang habis.";
-            }
-            String boxList = summary.boxes().stream()
-                    .map(b -> b.code() + " (" + b.statusLabel() + ", " + b.completenessPercent() + "%)")
-                    .collect(Collectors.joining(", "));
-            return "Kesiapan kotak P3K saat ini " + summary.health().percent() + "% ("
-                    + summary.health().safePairs() + " dari " + summary.health().totalPairs() + " item wajib aman). "
-                    + "Kondisi kotak: " + boxList + ".";
+            return buildResidentAnswer(intent, summary);
         }
 
-        Map<Long, Item> itemMap = items.stream().collect(Collectors.toMap(Item::id, i -> i));
-        Map<Long, Box> boxMap = boxes.stream().collect(Collectors.toMap(Box::id, b -> b));
+        Map<Long, Item> itemMap = items.stream().collect(Collectors.toMap(Item::id, Function.identity()));
+        Map<Long, Box> boxMap = boxes.stream().collect(Collectors.toMap(Box::id, Function.identity()));
 
         return switch (intent) {
-            case "kedaluwarsa" -> {
-                List<String> exp = batches.stream()
-                        .filter(b -> b.qtyRemaining() > 0 && !b.expiryDate().isAfter(today.plusDays(30)))
-                        .limit(5)
-                        .map(b -> {
-                            Item it = itemMap.get(b.itemId());
-                            Box bx = boxMap.get(b.boxId());
-                            String tag = b.expiryDate().isBefore(today) ? "sudah kedaluwarsa" : "kedaluwarsa " + b.expiryDate().format(DATE_FMT);
-                            return (it != null ? it.name() : "Item") + " di " + (bx != null ? bx.code() : "-")
-                                    + " (sisa " + b.qtyRemaining() + ", " + tag + ")";
-                        })
-                        .toList();
-                yield exp.isEmpty()
-                        ? "Tidak ada batch yang kedaluwarsa atau mendekati kedaluwarsa dalam 30 hari ke depan."
-                        : "Ada " + exp.size() + " batch yang perlu diperhatikan dalam 30 hari: " + String.join("; ", exp) + ".";
-            }
-            case "pemakaian" -> summary.topItems().isEmpty()
-                    ? "Belum ada catatan pemakaian dalam 12 minggu terakhir."
-                    : "Item paling sering dipakai dalam 12 minggu terakhir: "
-                    + summary.topItems().stream()
-                    .map(t -> t.itemName() + " (" + t.units() + " unit)")
-                    .collect(Collectors.joining(", ")) + ".";
-            case "pengadaan" -> {
-                if (!summary.pendingApprovals().isEmpty()) {
-                    yield "Ada " + summary.pendingApprovals().size() + " pengajuan menunggu persetujuan Pembina: "
-                            + summary.pendingApprovals().stream()
-                            .map(p -> p.periodLabel() + " (" + p.itemCount() + " item, Rp " + p.totalAmount() + ")")
-                            .collect(Collectors.joining("; ")) + ".";
-                }
-                yield "Rekomendasi pengadaan saat ini mencakup " + summary.kpis().procurement().items()
-                        + " item dengan estimasi biaya Rp " + summary.kpis().procurement().estimatedCost() + ".";
-            }
-            case "kotak", "stok_kurang" -> {
-                List<String> needyBoxes = summary.boxes().stream()
-                        .filter(b -> !"OK".equals(b.status()))
-                        .map(b -> b.code() + " (" + b.completenessPercent() + "%, " + b.statusLabel() + ")")
-                        .toList();
-                String boxMsg = needyBoxes.isEmpty()
-                        ? "Semua kotak P3K dalam kondisi aman."
-                        : "Kotak yang perlu perhatian: " + String.join(", ", needyBoxes) + ".";
-                String taskMsg = summary.tasks().isEmpty()
-                        ? ""
-                        : " Prioritas terdekat: " + summary.tasks().getFirst().itemName()
-                        + " di " + summary.tasks().getFirst().boxCode()
-                        + " (" + summary.tasks().getFirst().reason() + ").";
-                yield boxMsg + taskMsg;
-            }
+            case INTENT_EXPIRY -> answerExpiry(today, batches, itemMap, boxMap);
+            case INTENT_USAGE -> answerUsage(summary);
+            case INTENT_PROCUREMENT -> answerProcurement(summary);
+            case INTENT_BOX, "stok_kurang" -> answerBoxes(summary);
             default -> "Kesehatan stok saat ini " + summary.health().percent() + "% ("
-                    + summary.health().safePairs() + " dari " + summary.health().totalPairs() + " item wajib aman). "
+                    + summary.health().safePairs() + WORD_FROM + summary.health().totalPairs() + " item wajib aman). "
                     + "Terdapat " + summary.kpis().out().value() + " item habis, "
                     + summary.kpis().low().value() + " menipis, dan "
-                    + summary.kpis().expiringSoon().value() + " batch segera kedaluwarsa.";
+                    + summary.kpis().expiringSoon().value() + " batch segera " + INTENT_EXPIRY + ".";
         };
+    }
+
+    private String buildResidentAnswer(String intent, DashboardSummary summary) {
+        if (INTENT_PROCUREMENT.equals(intent)) {
+            return "Informasi biaya dan " + INTENT_PROCUREMENT + " hanya tersedia untuk Petugas P3K, Pembina, dan Admin. "
+                    + "Sebagai penghuni, Anda dapat memantau kesiapan " + INTENT_BOX + " atau melaporkan obat yang habis.";
+        }
+        String boxList = summary.boxes().stream()
+                .map(b -> b.code() + " (" + b.statusLabel() + ", " + b.completenessPercent() + "%)")
+                .collect(Collectors.joining(", "));
+        return "Kesiapan " + INTENT_BOX + " P3K saat ini " + summary.health().percent() + "% ("
+                + summary.health().safePairs() + WORD_FROM + summary.health().totalPairs() + " item wajib aman). "
+                + "Kondisi " + INTENT_BOX + ": " + boxList + ".";
+    }
+
+    private String answerExpiry(LocalDate today, List<Batch> batches, Map<Long, Item> itemMap, Map<Long, Box> boxMap) {
+        List<String> exp = findExpiringBatchLines(today, batches, itemMap, boxMap);
+        return exp.isEmpty()
+                ? "Tidak ada batch yang " + INTENT_EXPIRY + " atau mendekati " + INTENT_EXPIRY + " dalam 30 hari ke depan."
+                : "Ada " + exp.size() + " batch yang perlu diperhatikan dalam 30 hari: " + String.join("; ", exp) + ".";
+    }
+
+    private List<String> findExpiringBatchLines(
+            LocalDate today,
+            List<Batch> batches,
+            Map<Long, Item> itemMap,
+            Map<Long, Box> boxMap
+    ) {
+        LocalDate warningLimit = today.plusDays(30);
+        return batches.stream()
+                .filter(b -> b.qtyRemaining() > 0 && !b.expiryDate().isAfter(warningLimit))
+                .limit(5)
+                .map(b -> formatBatchLine(today, b, itemMap.get(b.itemId()), boxMap.get(b.boxId())))
+                .toList();
+    }
+
+    private String formatBatchLine(LocalDate today, Batch batch, Item item, Box box) {
+        String itemName = item != null ? item.name() : "Item";
+        String boxCode = box != null ? box.code() : "-";
+        String tag = batch.expiryDate().isBefore(today)
+                ? "sudah " + INTENT_EXPIRY
+                : INTENT_EXPIRY + " " + batch.expiryDate().format(DATE_FMT);
+        return itemName + " di " + boxCode + " (sisa " + batch.qtyRemaining() + ", " + tag + ")";
+    }
+
+    private String answerUsage(DashboardSummary summary) {
+        if (summary.topItems().isEmpty()) {
+            return "Belum ada catatan " + INTENT_USAGE + " dalam 12 minggu terakhir.";
+        }
+        String items = summary.topItems().stream()
+                .map(t -> t.itemName() + " (" + t.units() + " unit)")
+                .collect(Collectors.joining(", "));
+        return "Item paling sering dipakai dalam 12 minggu terakhir: " + items + ".";
+    }
+
+    private String answerProcurement(DashboardSummary summary) {
+        if (!summary.pendingApprovals().isEmpty()) {
+            String approvals = summary.pendingApprovals().stream()
+                    .map(p -> p.periodLabel() + " (" + p.itemCount() + " item, Rp " + p.totalAmount() + ")")
+                    .collect(Collectors.joining("; "));
+            return "Ada " + summary.pendingApprovals().size() + " pengajuan menunggu persetujuan Pembina: " + approvals + ".";
+        }
+        return "Rekomendasi " + INTENT_PROCUREMENT + " saat ini mencakup " + summary.kpis().procurement().items()
+                + " item dengan estimasi biaya Rp " + summary.kpis().procurement().estimatedCost() + ".";
+    }
+
+    private String answerBoxes(DashboardSummary summary) {
+        List<String> needyBoxes = summary.boxes().stream()
+                .filter(b -> !"OK".equals(b.status()))
+                .map(b -> b.code() + " (" + b.completenessPercent() + "%, " + b.statusLabel() + ")")
+                .toList();
+        String boxMsg = needyBoxes.isEmpty()
+                ? "Semua " + INTENT_BOX + " P3K dalam kondisi aman."
+                : "Kotak yang perlu perhatian: " + String.join(", ", needyBoxes) + ".";
+        if (summary.tasks().isEmpty()) {
+            return boxMsg;
+        }
+        DashboardSummary.DashboardTask first = summary.tasks().getFirst();
+        return boxMsg + " Prioritas terdekat: " + first.itemName() + " di " + first.boxCode() + " (" + first.reason() + ").";
     }
 }

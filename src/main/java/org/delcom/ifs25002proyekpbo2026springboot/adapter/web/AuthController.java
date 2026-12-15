@@ -24,6 +24,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 
 @Controller
 public class AuthController {
+    private static final String REDIRECT_HOME = "redirect:/";
+
     private final AuthUseCase authUseCase;
     private final UserRepository userRepository;
     private final Siagap3kProperties properties;
@@ -51,7 +53,7 @@ public class AuthController {
             Model model
     ) {
         if (isSignedIn(authentication)) {
-            return "redirect:/";
+            return REDIRECT_HOME;
         }
 
         Object loginError = session.getAttribute(SecurityConfig.LOGIN_ERROR_ATTR);
@@ -107,13 +109,13 @@ public class AuthController {
         securityContextRepository.saveContext(context, request, response);
 
         authUseCase.recordLoginSuccess(demoUser.username(), demoUser.role(), request.getRemoteAddr());
-        return "redirect:/";
+        return REDIRECT_HOME;
     }
 
     @GetMapping("/register")
     public String registerPage(Authentication authentication, Model model) {
         if (isSignedIn(authentication)) {
-            return "redirect:/";
+            return REDIRECT_HOME;
         }
         model.addAttribute("username", "");
         model.addAttribute("email", "");

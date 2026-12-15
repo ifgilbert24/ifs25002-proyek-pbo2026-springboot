@@ -69,17 +69,16 @@ class HealthCalculatorTest {
         );
 
         DashboardSummary full = HealthCalculator.calculate(
-                today, zone, 12, "",
-                List.of(plester, antiseptik),
-                List.of(a1),
-                standards,
-                batches,
-                txs,
-                txs,
-                reqs,
-                false,
-                4L,
-                1L,
+                new HealthCalculator.MetricContext(today, zone, 12, "", false, 4L, 1L),
+                new HealthCalculator.InventoryData(
+                        List.of(plester, antiseptik),
+                        List.of(a1),
+                        standards,
+                        batches,
+                        txs,
+                        txs,
+                        reqs
+                ),
                 0L
         );
 
@@ -105,5 +104,88 @@ class HealthCalculatorTest {
         assertThat(pembina.tasks()).isEmpty();
         assertThat(pembina.pendingApprovals()).hasSize(1);
         assertThat(pembina.systemStatus()).isNull();
+
+        DashboardSummary admin = HealthCalculator.sliceForRole(full, Role.ADMIN, "admin");
+        assertThat(admin.systemStatus()).isNotNull();
+        assertThat(admin.pendingApprovals()).isEmpty();
+
+        DashboardSummary petugas = HealthCalculator.sliceForRole(full, Role.PETUGAS, "petugas");
+        assertThat(petugas.systemStatus()).isNull();
+        assertThat(petugas.tasks()).hasSize(4);
+    }
+
+    @Test
+    void healthLevelsEmptyInventoryCategoryFilterAndTxVerbsAreCovered() {
+        LocalDate today = LocalDate.of(2026, 12, 15);
+        ZoneId zone = ZoneId.of("Asia/Jakarta");
+
+        DashboardSummary empty = HealthCalculator.calculate(
+                new HealthCalculator.MetricContext(today, zone, 99, "", true, 1L, 0L),
+                new HealthCalculator.InventoryData(List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of()),
+                0L
+        );
+        assertThat(empty.emptyInventory()).isTrue();
+        assertThat(empty.health().level()).isEqualTo("KOSONG");
+
+        Item plester = new Item(1L, "PLS", "Plester", "Luka", "lembar", 10, 1500L, 5, true);
+        Item oralit = new Item(2L, "ORL", "Oralit", "Pencernaan", "saset", 10, 2500L, 5, true);
+        Item extra = new Item(3L, "EXT", "Salep", "Luka", "tube", 2, 10000L, 2, true);
+        Item kasa = new Item(4L, "KAS", "Kasa", "Luka", "pak", 5, 5000L, 2, true);
+        Box b1 = new Box(1L, "B1", "Kotak B1", "Putri", "Lt.1");
+        Box b2 = new Box(2L, "B2", "Kotak Tanpa Standar", "Putri", "Lt.2");
+
+        List<BoxStandard> warnStandards = List.of(
+                new BoxStandard(1L, 1L, 5),
+                new BoxStandard(1L, 2L, 5),
+                new BoxStandard(1L, 3L, 2),
+                new BoxStandard(1L, 4L, 2)
+        );
+        // 3 of 4 safe => 75% => PERLU_PERHATIAN
+        List<Batch> warnBatches = List.of(
+                new Batch(1L, 1L, 1L, "B1", today.minusDays(5), today.plusDays(60), 6, false),
+                new Batch(2L, 2L, 1L, "B2", today.minusDays(5), today.plusDays(60), 6, false),
+                new Batch(3L, 3L, 1L, "B3", today.minusDays(5), today.plusDays(60), 4, false),
+                new Batch(4L, 4L, 1L, "B4", today.minusDays(5), today.plusDays(60), 1, false)
+        );
+        Instant recentTs = today.minusDays(1).atTime(9, 0).atZone(zone).toInstant();
+        List<StockTransaction> txs = List.of(
+                new StockTransaction(1L, "PAKAI", 1L, 1L, null, 2, "Luka", "petugas", recentTs, false),
+                new StockTransaction(2L, "TERIMA", 2L, 1L, null, 5, "Masuk", "petugas", recentTs, false),
+                new StockTransaction(3L, "MUSNAH", 3L, 1L, null, 1, "Kedaluwarsa", "petugas", recentTs, false),
+                new StockTransaction(4L, "LAPOR", 4L, 1L, null, 1, "Rusak", "penghuni", recentTs, false),
+                new StockTransaction(5L, "PINDAH", 1L, 1L, null, 1, "FEFO", "petugas", recentTs, false)
+        );
+
+        DashboardSummary warnSummary = HealthCalculator.calculate(
+                new HealthCalculator.MetricContext(today, zone, 4, "Luka", true, 2L, 0L),
+                new HealthCalculator.InventoryData(List.of(plester, oralit, extra, kasa), List.of(b1, b2), warnStandards, warnBatches, txs, txs, List.of()),
+                1L
+        );
+        assertThat(warnSummary.health().level()).isEqualTo("PERLU_PERHATIAN");
+        assertThat(warnSummary.sampleMode()).isTrue();
+        assertThat(warnSummary.boxes()).anyMatch(t -> "Belum diatur".equals(t.statusLabel()));
+        assertThat(warnSummary.activity()).extracting(DashboardSummary.ActivityItem::text)
+                .anySatisfy(s -> assertThat(s).contains("Penerimaan"))
+                .anySatisfy(s -> assertThat(s).contains("Pemusnahan"))
+                .anySatisfy(s -> assertThat(s).contains("Laporan kondisi"))
+                .anySatisfy(s -> assertThat(s).contains("PINDAH"));
+
+        // Safe 100% => BAIK
+        List<Batch> okBatches = List.of(
+                new Batch(1L, 1L, 1L, "OK1", today.minusDays(5), today.plusDays(120), 8, false)
+        );
+        DashboardSummary okSummary = HealthCalculator.calculate(
+                new HealthCalculator.MetricContext(today, zone, 26, "", true, 1L, 0L),
+                new HealthCalculator.InventoryData(List.of(plester), List.of(b1), List.of(new BoxStandard(1L, 1L, 5)), okBatches, List.of(), List.of(), List.of()),
+                0L
+        );
+        assertThat(okSummary.health().level()).isEqualTo("BAIK");
+        assertThat(okSummary.allSafe()).isTrue();
+        assertThat(new DashboardSummary.KpiMetric(3, 2).deltaDirection()).isEqualTo("naik");
+        assertThat(new DashboardSummary.KpiMetric(1, -1).deltaDirection()).isEqualTo("turun");
+        assertThat(new DashboardSummary.KpiMetric(0, 0).deltaDirection()).isEqualTo("tetap");
+
+        assertThatThrownBy(() -> FefoAllocator.allocate(okBatches, today, 0, "Plester", "B1"))
+                .isInstanceOf(DomainValidationException.class);
     }
 }

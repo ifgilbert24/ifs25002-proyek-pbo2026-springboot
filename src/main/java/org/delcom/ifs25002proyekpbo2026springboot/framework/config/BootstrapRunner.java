@@ -27,7 +27,8 @@ public class BootstrapRunner implements ApplicationRunner {
         authUseCase.seedDefaultUsers(
                 properties.getRootUsername(),
                 properties.getRootPassword(),
-                properties.isDemoEnabled()
+                properties.isDemoEnabled(),
+                properties.getDemoAccessCode()
         );
         dashboardUseCase.seedSampleInventoryIfEmpty(properties.isDemoEnabled());
     }

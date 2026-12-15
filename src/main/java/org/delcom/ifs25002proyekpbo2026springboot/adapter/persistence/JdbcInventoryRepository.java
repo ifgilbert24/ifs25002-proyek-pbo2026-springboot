@@ -21,6 +21,17 @@ import java.util.Optional;
 
 @Repository
 public class JdbcInventoryRepository implements InventoryRepository {
+    private static final String COL_BOX_ID = "box_id";
+    private static final String COL_ITEM_ID = "item_id";
+    private static final String COL_IS_SAMPLE = "is_sample";
+    private static final String COL_STATUS = "status";
+    private static final String COL_REASON = "reason";
+    private static final String COL_CREATED_AT = "created_at";
+    private static final String PARAM_BOX_ID = "boxId";
+    private static final String PARAM_ITEM_ID = "itemId";
+    private static final String PARAM_SAMPLE = "sample";
+    private static final String PARAM_CREATED_AT = "createdAt";
+
     private static final RowMapper<Item> ITEM_MAPPER = (rs, rowNum) -> new Item(
             rs.getLong("id"),
             rs.getString("code"),
@@ -42,53 +53,53 @@ public class JdbcInventoryRepository implements InventoryRepository {
     );
 
     private static final RowMapper<BoxStandard> BOX_STANDARD_MAPPER = (rs, rowNum) -> new BoxStandard(
-            rs.getLong("box_id"),
-            rs.getLong("item_id"),
+            rs.getLong(COL_BOX_ID),
+            rs.getLong(COL_ITEM_ID),
             rs.getInt("par_level")
     );
 
     private static final RowMapper<Batch> BATCH_MAPPER = (rs, rowNum) -> new Batch(
             rs.getLong("id"),
-            rs.getLong("item_id"),
-            rs.getLong("box_id"),
+            rs.getLong(COL_ITEM_ID),
+            rs.getLong(COL_BOX_ID),
             rs.getString("batch_no"),
             rs.getDate("received_date").toLocalDate(),
             rs.getDate("expiry_date").toLocalDate(),
             rs.getInt("qty_remaining"),
-            rs.getBoolean("is_sample")
+            rs.getBoolean(COL_IS_SAMPLE)
     );
 
     private static final RowMapper<StockTransaction> TX_MAPPER = (rs, rowNum) -> {
         Long batchId = rs.getObject("batch_id") != null ? rs.getLong("batch_id") : null;
-        Timestamp ts = rs.getTimestamp("created_at");
+        Timestamp ts = rs.getTimestamp(COL_CREATED_AT);
         return new StockTransaction(
                 rs.getLong("id"),
                 rs.getString("tx_type"),
-                rs.getLong("item_id"),
-                rs.getLong("box_id"),
+                rs.getLong(COL_ITEM_ID),
+                rs.getLong(COL_BOX_ID),
                 batchId,
                 rs.getInt("qty"),
                 rs.getString("reason_category"),
                 rs.getString("actor_username"),
                 ts != null ? ts.toInstant() : Instant.now(),
-                rs.getBoolean("is_sample")
+                rs.getBoolean(COL_IS_SAMPLE)
         );
     };
 
     private static final RowMapper<ProcurementRequest> PROCUREMENT_MAPPER = (rs, rowNum) -> {
-        Timestamp ts = rs.getTimestamp("created_at");
+        Timestamp ts = rs.getTimestamp(COL_CREATED_AT);
         return new ProcurementRequest(
                 rs.getLong("id"),
-                rs.getString("status"),
+                rs.getString(COL_STATUS),
                 rs.getString("period_label"),
                 rs.getLong("budget_amount"),
                 rs.getLong("total_amount"),
                 rs.getInt("item_count"),
                 rs.getString("requester_username"),
                 rs.getString("approver_username"),
-                rs.getString("reason"),
+                rs.getString(COL_REASON),
                 ts != null ? ts.toInstant() : Instant.now(),
-                rs.getBoolean("is_sample")
+                rs.getBoolean(COL_IS_SAMPLE)
         );
     };
 
@@ -134,8 +145,8 @@ public class JdbcInventoryRepository implements InventoryRepository {
                 WHERE box_id = :boxId AND item_id = :itemId
                 ORDER BY expiry_date, id
                 """)
-                .param("boxId", boxId)
-                .param("itemId", itemId)
+                .param(PARAM_BOX_ID, boxId)
+                .param(PARAM_ITEM_ID, itemId)
                 .query(BATCH_MAPPER)
                 .list();
     }
@@ -232,13 +243,13 @@ public class JdbcInventoryRepository implements InventoryRepository {
                 INSERT INTO batches (item_id, box_id, batch_no, received_date, expiry_date, qty_remaining, is_sample)
                 VALUES (:itemId, :boxId, :batchNo, :receivedDate, :expiryDate, :qtyRemaining, :sample)
                 """)
-                .param("itemId", batch.itemId())
-                .param("boxId", batch.boxId())
+                .param(PARAM_ITEM_ID, batch.itemId())
+                .param(PARAM_BOX_ID, batch.boxId())
                 .param("batchNo", batch.batchNo())
                 .param("receivedDate", Date.valueOf(batch.receivedDate()))
                 .param("expiryDate", Date.valueOf(batch.expiryDate()))
                 .param("qtyRemaining", batch.qtyRemaining())
-                .param("sample", batch.sample())
+                .param(PARAM_SAMPLE, batch.sample())
                 .update(keyHolder, "id");
         Number key = keyHolder.getKey();
         return new Batch(key != null ? key.longValue() : batch.id(), batch.itemId(), batch.boxId(),
@@ -253,14 +264,14 @@ public class JdbcInventoryRepository implements InventoryRepository {
                 VALUES (:txType, :itemId, :boxId, :batchId, :qty, :reasonCategory, :actorUsername, :createdAt, :sample)
                 """)
                 .param("txType", tx.txType())
-                .param("itemId", tx.itemId())
-                .param("boxId", tx.boxId())
+                .param(PARAM_ITEM_ID, tx.itemId())
+                .param(PARAM_BOX_ID, tx.boxId())
                 .param("batchId", tx.batchId())
                 .param("qty", tx.qty())
                 .param("reasonCategory", tx.reasonCategory())
                 .param("actorUsername", tx.actorUsername())
-                .param("createdAt", Timestamp.from(tx.createdAt()))
-                .param("sample", tx.sample())
+                .param(PARAM_CREATED_AT, Timestamp.from(tx.createdAt()))
+                .param(PARAM_SAMPLE, tx.sample())
                 .update(keyHolder, "id");
         Number key = keyHolder.getKey();
         return new StockTransaction(key != null ? key.longValue() : tx.id(), tx.txType(), tx.itemId(), tx.boxId(),
@@ -274,16 +285,16 @@ public class JdbcInventoryRepository implements InventoryRepository {
                 INSERT INTO procurement_requests (status, period_label, budget_amount, total_amount, item_count, requester_username, approver_username, reason, created_at, is_sample)
                 VALUES (:status, :periodLabel, :budgetAmount, :totalAmount, :itemCount, :requesterUsername, :approverUsername, :reason, :createdAt, :sample)
                 """)
-                .param("status", request.status())
+                .param(COL_STATUS, request.status())
                 .param("periodLabel", request.periodLabel())
                 .param("budgetAmount", request.budgetAmount())
                 .param("totalAmount", request.totalAmount())
                 .param("itemCount", request.itemCount())
                 .param("requesterUsername", request.requesterUsername())
                 .param("approverUsername", request.approverUsername())
-                .param("reason", request.reason())
-                .param("createdAt", Timestamp.from(request.createdAt()))
-                .param("sample", request.sample())
+                .param(COL_REASON, request.reason())
+                .param(PARAM_CREATED_AT, Timestamp.from(request.createdAt()))
+                .param(PARAM_SAMPLE, request.sample())
                 .update(keyHolder, "id");
         Number key = keyHolder.getKey();
         return new ProcurementRequest(key != null ? key.longValue() : request.id(), request.status(), request.periodLabel(),
@@ -298,9 +309,9 @@ public class JdbcInventoryRepository implements InventoryRepository {
                 SET status = :status, approver_username = :approver, reason = :reason
                 WHERE id = :id
                 """)
-                .param("status", status)
+                .param(COL_STATUS, status)
                 .param("approver", approverUsername)
-                .param("reason", reason)
+                .param(COL_REASON, reason)
                 .param("id", id)
                 .update();
     }
@@ -314,7 +325,7 @@ public class JdbcInventoryRepository implements InventoryRepository {
                 .param("feature", feature)
                 .param("helpful", helpful)
                 .param("actor", actorUsername)
-                .param("createdAt", Timestamp.from(createdAt))
+                .param(PARAM_CREATED_AT, Timestamp.from(createdAt))
                 .update();
     }
 
@@ -358,9 +369,10 @@ public class JdbcInventoryRepository implements InventoryRepository {
                 .param("code", item.code())
                 .query(ITEM_MAPPER)
                 .optional();
-        if (existing.isPresent()) {
-            return existing.get();
-        }
+        return existing.orElseGet(() -> insertItem(item));
+    }
+
+    private Item insertItem(Item item) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcClient.sql("""
                 INSERT INTO items (code, name, category, unit, pack_size, unit_price, par_level, mandatory)
@@ -386,9 +398,10 @@ public class JdbcInventoryRepository implements InventoryRepository {
                 .param("code", box.code())
                 .query(BOX_MAPPER)
                 .optional();
-        if (existing.isPresent()) {
-            return existing.get();
-        }
+        return existing.orElseGet(() -> insertBox(box));
+    }
+
+    private Box insertBox(Box box) {
         KeyHolder keyHolder = new GeneratedKeyHolder();
         jdbcClient.sql("""
                 INSERT INTO boxes (code, name, building, floor)
@@ -406,14 +419,14 @@ public class JdbcInventoryRepository implements InventoryRepository {
     @Override
     public void saveBoxStandardIfAbsent(BoxStandard standard) {
         Long count = jdbcClient.sql("SELECT COUNT(*) FROM box_standards WHERE box_id = :boxId AND item_id = :itemId")
-                .param("boxId", standard.boxId())
-                .param("itemId", standard.itemId())
+                .param(PARAM_BOX_ID, standard.boxId())
+                .param(PARAM_ITEM_ID, standard.itemId())
                 .query(Long.class)
                 .single();
         if (count == null || count == 0) {
             jdbcClient.sql("INSERT INTO box_standards (box_id, item_id, par_level) VALUES (:boxId, :itemId, :parLevel)")
-                    .param("boxId", standard.boxId())
-                    .param("itemId", standard.itemId())
+                    .param(PARAM_BOX_ID, standard.boxId())
+                    .param(PARAM_ITEM_ID, standard.itemId())
                     .param("parLevel", standard.parLevel())
                     .update();
         }

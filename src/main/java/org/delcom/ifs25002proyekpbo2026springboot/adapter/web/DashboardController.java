@@ -6,6 +6,7 @@ import org.delcom.ifs25002proyekpbo2026springboot.domain.exception.DomainValidat
 import org.delcom.ifs25002proyekpbo2026springboot.domain.exception.ForbiddenActionException;
 import org.delcom.ifs25002proyekpbo2026springboot.domain.model.AiAnswer;
 import org.delcom.ifs25002proyekpbo2026springboot.domain.model.DashboardSummary;
+import org.delcom.ifs25002proyekpbo2026springboot.domain.model.Item;
 import org.delcom.ifs25002proyekpbo2026springboot.framework.config.Siagap3kProperties;
 import org.delcom.ifs25002proyekpbo2026springboot.usecase.CopilotUseCase;
 import org.delcom.ifs25002proyekpbo2026springboot.usecase.DashboardUseCase;
@@ -29,6 +30,9 @@ import java.util.Map;
 
 @Controller
 public class DashboardController {
+    private static final String REDIRECT_HOME = "redirect:/";
+    private static final String ATTR_TOAST_SUCCESS = "toastSuccess";
+    private static final String ATTR_TOAST_ERROR = "toastError";
     private static final Locale ID_LOCALE = Locale.forLanguageTag("id-ID");
     private static final DateTimeFormatter TODAY_FORMATTER = DateTimeFormatter
             .ofPattern("EEEE, d MMMM yyyy", ID_LOCALE);
@@ -59,7 +63,7 @@ public class DashboardController {
         int normalizedWeeks = (weeks == 4 || weeks == 26) ? weeks : 12;
 
         DashboardSummary summary = dashboardUseCase.getDashboard(
-                principal.toDomainUser("session-placeholder"),
+                principal.toDomainUser(),
                 normalizedWeeks,
                 category,
                 properties.isAiConfigured(),
@@ -67,7 +71,7 @@ public class DashboardController {
         );
 
         List<String> categories = dashboardUseCase.listItems().stream()
-                .map(i -> i.category())
+                .map(Item::category)
                 .distinct()
                 .sorted()
                 .toList();
@@ -97,17 +101,17 @@ public class DashboardController {
         Siagap3kPrincipal principal = (Siagap3kPrincipal) authentication.getPrincipal();
         try {
             dashboardUseCase.recordQuickUsage(
-                    principal.toDomainUser("session-placeholder"),
+                    principal.toDomainUser(),
                     boxId,
                     itemId,
                     qty,
                     reasonCategory
             );
-            redirectAttributes.addFlashAttribute("toastSuccess", "Pemakaian berhasil dicatat dengan aturan FEFO.");
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_SUCCESS, "Pemakaian berhasil dicatat dengan aturan FEFO.");
         } catch (DomainValidationException | ForbiddenActionException ex) {
-            redirectAttributes.addFlashAttribute("toastError", ex.getMessage());
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_ERROR, ex.getMessage());
         }
-        return "redirect:/";
+        return REDIRECT_HOME;
     }
 
     @PostMapping("/actions/report-issue")
@@ -121,16 +125,16 @@ public class DashboardController {
         Siagap3kPrincipal principal = (Siagap3kPrincipal) authentication.getPrincipal();
         try {
             dashboardUseCase.reportIssue(
-                    principal.toDomainUser("session-placeholder"),
+                    principal.toDomainUser(),
                     boxId,
                     itemId,
                     note
             );
-            redirectAttributes.addFlashAttribute("toastSuccess", "Laporan kondisi kotak terkirim ke petugas.");
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_SUCCESS, "Laporan kondisi kotak terkirim ke petugas.");
         } catch (DomainValidationException | ForbiddenActionException ex) {
-            redirectAttributes.addFlashAttribute("toastError", ex.getMessage());
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_ERROR, ex.getMessage());
         }
-        return "redirect:/";
+        return REDIRECT_HOME;
     }
 
     @PostMapping("/actions/task-resolve")
@@ -146,18 +150,18 @@ public class DashboardController {
         Siagap3kPrincipal principal = (Siagap3kPrincipal) authentication.getPrincipal();
         try {
             String message = dashboardUseCase.executeTaskAction(
-                    principal.toDomainUser("session-placeholder"),
+                    principal.toDomainUser(),
                     action,
                     itemId,
                     boxId,
                     batchId,
                     qty
             );
-            redirectAttributes.addFlashAttribute("toastSuccess", message);
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_SUCCESS, message);
         } catch (DomainValidationException | ForbiddenActionException ex) {
-            redirectAttributes.addFlashAttribute("toastError", ex.getMessage());
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_ERROR, ex.getMessage());
         }
-        return "redirect:/";
+        return REDIRECT_HOME;
     }
 
     @PostMapping("/actions/procurement/{id}/decide")
@@ -171,16 +175,16 @@ public class DashboardController {
         Siagap3kPrincipal principal = (Siagap3kPrincipal) authentication.getPrincipal();
         try {
             String msg = dashboardUseCase.decideProcurement(
-                    principal.toDomainUser("session-placeholder"),
+                    principal.toDomainUser(),
                     id,
                     approve,
                     note
             );
-            redirectAttributes.addFlashAttribute("toastSuccess", msg);
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_SUCCESS, msg);
         } catch (DomainValidationException | ForbiddenActionException ex) {
-            redirectAttributes.addFlashAttribute("toastError", ex.getMessage());
+            redirectAttributes.addFlashAttribute(ATTR_TOAST_ERROR, ex.getMessage());
         }
-        return "redirect:/";
+        return REDIRECT_HOME;
     }
 
     @PostMapping("/actions/ai-feedback")
@@ -190,9 +194,9 @@ public class DashboardController {
             RedirectAttributes redirectAttributes
     ) {
         Siagap3kPrincipal principal = (Siagap3kPrincipal) authentication.getPrincipal();
-        dashboardUseCase.submitAiFeedback(principal.toDomainUser("session-placeholder"), helpful);
-        redirectAttributes.addFlashAttribute("toastSuccess", "Terima kasih atas masukan Anda.");
-        return "redirect:/";
+        dashboardUseCase.submitAiFeedback(principal.toDomainUser(), helpful);
+        redirectAttributes.addFlashAttribute(ATTR_TOAST_SUCCESS, "Terima kasih atas masukan Anda.");
+        return REDIRECT_HOME;
     }
 
     @PostMapping("/actions/ai-ask")
@@ -208,21 +212,21 @@ public class DashboardController {
         boolean expectsJson = (accept != null && accept.contains("application/json"))
                 || "fetch".equalsIgnoreCase(requestedWith);
         try {
-            AiAnswer answer = copilotUseCase.ask(principal.toDomainUser("session-placeholder"), question);
+            AiAnswer answer = copilotUseCase.ask(principal.toDomainUser(), question);
             if (expectsJson) {
                 return ResponseEntity.ok(answer);
             }
             redirectAttributes.addFlashAttribute("aiLastQuestion", question.trim());
             redirectAttributes.addFlashAttribute("aiLastAnswer", answer);
             redirectAttributes.addFlashAttribute("aiOpen", true);
-            return "redirect:/";
+            return REDIRECT_HOME;
         } catch (DomainValidationException ex) {
             if (expectsJson) {
                 return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
             }
             redirectAttributes.addFlashAttribute("aiError", ex.getMessage());
             redirectAttributes.addFlashAttribute("aiOpen", true);
-            return "redirect:/";
+            return REDIRECT_HOME;
         }
     }
 

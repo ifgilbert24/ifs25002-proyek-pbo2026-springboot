@@ -2,6 +2,10 @@ siagap3k:
   db:
     connection: h2
     h2-url: jdbc:h2:mem:siagap3k_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+  root-username: admin
+  root-password: admin
   demo-enabled: true
+  demo-access-code: "1234"
+  remember-me-key: test-remember-me-key
   ai-endpoint: ""
   ai-key: ""

@@ -24,13 +24,20 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 import java.util.Objects;
-import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class DashboardUseCase {
     private static final Duration CACHE_TTL = Duration.ofSeconds(30);
+    private static final String ERR_BOX_NOT_FOUND = "Kotak P3K tidak ditemukan.";
+    private static final String ERR_ITEM_NOT_FOUND = "Item P3K tidak ditemukan.";
+    private static final String FLOOR_1 = "Lantai 1";
+    private static final String CODE_P3K_PLS = "P3K-PLS";
+    private static final String CODE_P3K_KAS = "P3K-KAS";
+    private static final String CODE_P3K_ANT = "P3K-ANT";
+    private static final String CODE_P3K_ORL = "P3K-ORL";
+    private static final String CODE_P3K_PCT = "P3K-PCT";
 
     private record CachedSummary(DashboardSummary summary, Instant expiresAt) {
     }
@@ -62,7 +69,7 @@ public class DashboardUseCase {
         String cacheKey = actor.role().name()
                 + "|" + (actor.role() == Role.PENGHUNI ? actor.username() : "*")
                 + "|" + weeks
-                + "|" + safeCategory.toLowerCase();
+                + "|" + safeCategory.toLowerCase(Locale.ROOT);
 
         Instant now = Instant.now();
         if (!forceRefresh) {
@@ -76,23 +83,25 @@ public class DashboardUseCase {
         LocalDate today = LocalDate.now(zoneId);
         Instant since = today.minusWeeks(26).atStartOfDay(zoneId).toInstant();
 
-        DashboardSummary full = HealthCalculator.calculate(
+        HealthCalculator.MetricContext ctx = new HealthCalculator.MetricContext(
                 today,
                 zoneId,
                 weeks,
                 safeCategory,
+                aiConfigured,
+                userRepository.countActive(),
+                inventoryRepository.countFailedLoginsSince(now.minus(24, ChronoUnit.HOURS))
+        );
+        HealthCalculator.InventoryData data = new HealthCalculator.InventoryData(
                 inventoryRepository.findAllItems(),
                 inventoryRepository.findAllBoxes(),
                 inventoryRepository.findAllBoxStandards(),
                 inventoryRepository.findAllBatches(),
                 inventoryRepository.findTransactionsSince(since),
                 inventoryRepository.findRecentTransactions(20),
-                inventoryRepository.findAllProcurements(),
-                aiConfigured,
-                userRepository.countActive(),
-                inventoryRepository.countFailedLoginsSince(now.minus(24, ChronoUnit.HOURS)),
-                inventoryRepository.countSampleBatches()
+                inventoryRepository.findAllProcurements()
         );
+        DashboardSummary full = HealthCalculator.calculate(ctx, data, inventoryRepository.countSampleBatches());
 
         DashboardSummary sliced = HealthCalculator.sliceForRole(full, actor.role(), actor.username());
         cache.put(cacheKey, new CachedSummary(sliced, now.plus(CACHE_TTL)));
@@ -112,9 +121,9 @@ public class DashboardUseCase {
             throw new ForbiddenActionException("Peran ini tidak mencatat pemakaian stok.");
         }
         Box box = inventoryRepository.findBoxById(boxId)
-                .orElseThrow(() -> new DomainValidationException("Kotak P3K tidak ditemukan."));
+                .orElseThrow(() -> new DomainValidationException(ERR_BOX_NOT_FOUND));
         Item item = inventoryRepository.findItemById(itemId)
-                .orElseThrow(() -> new DomainValidationException("Item P3K tidak ditemukan."));
+                .orElseThrow(() -> new DomainValidationException(ERR_ITEM_NOT_FOUND));
 
         List<Batch> batches = inventoryRepository.findBatchesByBoxAndItem(boxId, itemId);
         List<FefoAllocator.Allocation> allocations = FefoAllocator.allocate(
@@ -158,9 +167,9 @@ public class DashboardUseCase {
             throw new ForbiddenActionException("Autentikasi diperlukan.");
         }
         Box box = inventoryRepository.findBoxById(boxId)
-                .orElseThrow(() -> new DomainValidationException("Kotak P3K tidak ditemukan."));
+                .orElseThrow(() -> new DomainValidationException(ERR_BOX_NOT_FOUND));
         Item item = inventoryRepository.findItemById(itemId)
-                .orElseThrow(() -> new DomainValidationException("Item P3K tidak ditemukan."));
+                .orElseThrow(() -> new DomainValidationException(ERR_ITEM_NOT_FOUND));
         String safeNote = (note == null || note.isBlank()) ? "Perlu pemeriksaan petugas" : note.trim();
 
         inventoryRepository.saveTransaction(new StockTransaction(
@@ -191,119 +200,123 @@ public class DashboardUseCase {
             throw new ForbiddenActionException("Hanya Petugas P3K atau Admin yang dapat menindaklanjuti tugas stok.");
         }
         Box box = inventoryRepository.findBoxById(boxId)
-                .orElseThrow(() -> new DomainValidationException("Kotak P3K tidak ditemukan."));
+                .orElseThrow(() -> new DomainValidationException(ERR_BOX_NOT_FOUND));
         Item item = inventoryRepository.findItemById(itemId)
-                .orElseThrow(() -> new DomainValidationException("Item P3K tidak ditemukan."));
+                .orElseThrow(() -> new DomainValidationException(ERR_ITEM_NOT_FOUND));
 
-        String normalizedAction = action == null ? "" : action.trim().toUpperCase();
-        String message;
-
-        switch (normalizedAction) {
-            case "DISPOSE" -> {
-                if (batchId == null) {
-                    throw new DomainValidationException("Batch kedaluwarsa tidak valid.");
-                }
-                Batch batch = inventoryRepository.findBatchById(batchId)
-                        .orElseThrow(() -> new DomainValidationException("Batch tidak ditemukan."));
-                int disposedQty = Math.max(1, batch.qtyRemaining());
-                inventoryRepository.updateBatchQuantity(batch.id(), 0);
-                inventoryRepository.saveTransaction(new StockTransaction(
-                        null,
-                        "MUSNAH",
-                        itemId,
-                        boxId,
-                        batch.id(),
-                        disposedQty,
-                        "Kedaluwarsa",
-                        actor.username(),
-                        Instant.now(),
-                        batch.sample()
-                ));
-                auditLogRepository.append(AuditLog.of(
-                        "BATCH_DISPOSE",
-                        actor.username(),
-                        actor.role().name(),
-                        "Batch",
-                        batch.batchNo(),
-                        "Pemusnahan " + disposedQty + " " + item.name() + " di " + box.code()
-                ));
-                message = "Batch kedaluwarsa " + item.name() + " di Kotak " + box.code() + " sudah dicatat untuk dimusnahkan.";
-            }
-            case "ORDER" -> {
-                int safeQty = Math.max(item.packSize(), qty);
-                long estCost = safeQty * item.unitPrice();
-                inventoryRepository.saveProcurement(new ProcurementRequest(
-                        null,
-                        "DIAJUKAN",
-                        "Tindak lanjut " + box.code(),
-                        2500000L,
-                        estCost,
-                        1,
-                        actor.username(),
-                        null,
-                        "Pengadaan ulang " + item.name() + " (" + safeQty + " " + item.unit() + ") untuk " + box.code(),
-                        Instant.now(),
-                        false
-                ));
-                auditLogRepository.append(AuditLog.of(
-                        "PROCUREMENT_SUBMIT",
-                        actor.username(),
-                        actor.role().name(),
-                        "Item",
-                        item.code(),
-                        "Pengajuan pengadaan " + item.name() + " untuk " + box.code()
-                ));
-                message = "Permintaan pengadaan " + item.name() + " diajukan untuk persetujuan Pembina.";
-            }
-            case "TRANSFER" -> {
-                if (batchId == null) {
-                    throw new DomainValidationException("Batch untuk dipindahkan tidak valid.");
-                }
-                Batch sourceBatch = inventoryRepository.findBatchById(batchId)
-                        .orElseThrow(() -> new DomainValidationException("Batch tidak ditemukan."));
-                int moveQty = Math.max(1, Math.min(2, sourceBatch.qtyRemaining()));
-                inventoryRepository.updateBatchQuantity(sourceBatch.id(), sourceBatch.qtyRemaining() - moveQty);
-                Box targetBox = inventoryRepository.findAllBoxes().stream()
-                        .filter(b -> !b.id().equals(boxId))
-                        .findFirst()
-                        .orElse(box);
-                inventoryRepository.saveBatch(new Batch(
-                        null,
-                        itemId,
-                        targetBox.id(),
-                        sourceBatch.batchNo() + "-P",
-                        sourceBatch.receivedDate(),
-                        sourceBatch.expiryDate(),
-                        moveQty,
-                        sourceBatch.sample()
-                ));
-                inventoryRepository.saveTransaction(new StockTransaction(
-                        null,
-                        "PINDAH",
-                        itemId,
-                        targetBox.id(),
-                        sourceBatch.id(),
-                        moveQty,
-                        "Prioritas pemakaian FEFO",
-                        actor.username(),
-                        Instant.now(),
-                        sourceBatch.sample()
-                ));
-                auditLogRepository.append(AuditLog.of(
-                        "BATCH_TRANSFER",
-                        actor.username(),
-                        actor.role().name(),
-                        "Batch",
-                        sourceBatch.batchNo(),
-                        "Pindah " + moveQty + " " + item.name() + " ke " + targetBox.code() + " agar terpakai lebih dulu"
-                ));
-                message = moveQty + " " + item.name() + " dipindahkan ke Kotak " + targetBox.code() + " untuk pemakaian prioritas.";
-            }
+        String normalizedAction = action == null ? "" : action.trim().toUpperCase(Locale.ROOT);
+        String message = switch (normalizedAction) {
+            case "DISPOSE" -> handleDisposeTask(actor, box, item, batchId);
+            case "ORDER" -> handleOrderTask(actor, box, item, qty);
+            case "TRANSFER" -> handleTransferTask(actor, box, item, batchId);
             default -> throw new DomainValidationException("Jenis tindakan tugas tidak dikenali.");
-        }
+        };
 
         invalidateCache();
         return message;
+    }
+
+    private String handleDisposeTask(User actor, Box box, Item item, Long batchId) {
+        if (batchId == null) {
+            throw new DomainValidationException("Batch kedaluwarsa tidak valid.");
+        }
+        Batch batch = inventoryRepository.findBatchById(batchId)
+                .orElseThrow(() -> new DomainValidationException("Batch tidak ditemukan."));
+        int disposedQty = Math.max(1, batch.qtyRemaining());
+        inventoryRepository.updateBatchQuantity(batch.id(), 0);
+        inventoryRepository.saveTransaction(new StockTransaction(
+                null,
+                "MUSNAH",
+                item.id(),
+                box.id(),
+                batch.id(),
+                disposedQty,
+                "Kedaluwarsa",
+                actor.username(),
+                Instant.now(),
+                batch.sample()
+        ));
+        auditLogRepository.append(AuditLog.of(
+                "BATCH_DISPOSE",
+                actor.username(),
+                actor.role().name(),
+                "Batch",
+                batch.batchNo(),
+                "Pemusnahan " + disposedQty + " " + item.name() + " di " + box.code()
+        ));
+        return "Batch kedaluwarsa " + item.name() + " di Kotak " + box.code() + " sudah dicatat untuk dimusnahkan.";
+    }
+
+    private String handleOrderTask(User actor, Box box, Item item, int qty) {
+        int safeQty = Math.max(item.packSize(), qty);
+        long estCost = safeQty * item.unitPrice();
+        inventoryRepository.saveProcurement(new ProcurementRequest(
+                null,
+                "DIAJUKAN",
+                "Tindak lanjut " + box.code(),
+                2500000L,
+                estCost,
+                1,
+                actor.username(),
+                null,
+                "Pengadaan ulang " + item.name() + " (" + safeQty + " " + item.unit() + ") untuk " + box.code(),
+                Instant.now(),
+                false
+        ));
+        auditLogRepository.append(AuditLog.of(
+                "PROCUREMENT_SUBMIT",
+                actor.username(),
+                actor.role().name(),
+                "Item",
+                item.code(),
+                "Pengajuan pengadaan " + item.name() + " untuk " + box.code()
+        ));
+        return "Permintaan pengadaan " + item.name() + " diajukan untuk persetujuan Pembina.";
+    }
+
+    private String handleTransferTask(User actor, Box box, Item item, Long batchId) {
+        if (batchId == null) {
+            throw new DomainValidationException("Batch untuk dipindahkan tidak valid.");
+        }
+        Batch sourceBatch = inventoryRepository.findBatchById(batchId)
+                .orElseThrow(() -> new DomainValidationException("Batch tidak ditemukan."));
+        int moveQty = Math.max(1, Math.min(2, sourceBatch.qtyRemaining()));
+        inventoryRepository.updateBatchQuantity(sourceBatch.id(), sourceBatch.qtyRemaining() - moveQty);
+        Box targetBox = inventoryRepository.findAllBoxes().stream()
+                .filter(b -> !b.id().equals(box.id()))
+                .findFirst()
+                .orElse(box);
+        inventoryRepository.saveBatch(new Batch(
+                null,
+                item.id(),
+                targetBox.id(),
+                sourceBatch.batchNo() + "-P",
+                sourceBatch.receivedDate(),
+                sourceBatch.expiryDate(),
+                moveQty,
+                sourceBatch.sample()
+        ));
+        inventoryRepository.saveTransaction(new StockTransaction(
+                null,
+                "PINDAH",
+                item.id(),
+                targetBox.id(),
+                sourceBatch.id(),
+                moveQty,
+                "Prioritas pemakaian FEFO",
+                actor.username(),
+                Instant.now(),
+                sourceBatch.sample()
+        ));
+        auditLogRepository.append(AuditLog.of(
+                "BATCH_TRANSFER",
+                actor.username(),
+                actor.role().name(),
+                "Batch",
+                sourceBatch.batchNo(),
+                "Pindah " + moveQty + " " + item.name() + " ke " + targetBox.code() + " agar terpakai lebih dulu"
+        ));
+        return moveQty + " " + item.name() + " dipindahkan ke Kotak " + targetBox.code() + " untuk pemakaian prioritas.";
     }
 
     public String decideProcurement(User actor, Long requestId, boolean approve, String note) {
@@ -317,9 +330,7 @@ public class DashboardUseCase {
         }
 
         String nextStatus = approve ? "DISETUJUI" : "DITOLAK";
-        String decisionNote = (note == null || note.isBlank())
-                ? (approve ? "Disetujui sesuai kebutuhan prioritas." : "Ditunda untuk tinjauan ulang.")
-                : note.trim();
+        String decisionNote = resolveDecisionNote(approve, note);
         inventoryRepository.updateProcurementDecision(requestId, nextStatus, actor.username(), decisionNote);
 
         auditLogRepository.append(AuditLog.of(
@@ -332,6 +343,13 @@ public class DashboardUseCase {
         ));
         invalidateCache();
         return "Permintaan pengadaan berhasil " + (approve ? "disetujui." : "ditolak.");
+    }
+
+    private static String resolveDecisionNote(boolean approve, String note) {
+        if (note != null && !note.isBlank()) {
+            return note.trim();
+        }
+        return approve ? "Disetujui sesuai kebutuhan prioritas." : "Ditunda untuk tinjauan ulang.";
     }
 
     public void submitAiFeedback(User actor, boolean helpful) {
@@ -388,85 +406,102 @@ public class DashboardUseCase {
     private void seedDeterministicSample(String actorUsername) {
         LocalDate today = LocalDate.now();
         ZoneId zoneId = ZoneId.systemDefault();
+        List<Item> allItems = seedItems();
+        List<Box> allBoxes = seedBoxes();
+        seedBoxStandards(allBoxes, allItems);
+        seedSampleBatches(allBoxes, allItems, today);
+        seedUsageHistory(allItems, allBoxes, actorUsername, today, zoneId);
+        seedSampleProcurements();
+    }
 
-        Item plester = inventoryRepository.saveItemIfAbsent(new Item(null, "P3K-PLS", "Plester Luka", "Luka", "lembar", 10, 1500L, 10, true));
-        Item kasa = inventoryRepository.saveItemIfAbsent(new Item(null, "P3K-KAS", "Kasa Steril", "Luka", "pak", 5, 8000L, 4, true));
-        Item antiseptik = inventoryRepository.saveItemIfAbsent(new Item(null, "P3K-ANT", "Antiseptik Povidone", "Luka", "botol", 2, 18000L, 2, true));
-        Item perban = inventoryRepository.saveItemIfAbsent(new Item(null, "P3K-PRB", "Perban Elastis", "Cedera", "gulung", 2, 14000L, 2, true));
-        Item oralit = inventoryRepository.saveItemIfAbsent(new Item(null, "P3K-ORL", "Oralit", "Pencernaan", "saset", 10, 2500L, 6, true));
-        Item paracetamol = inventoryRepository.saveItemIfAbsent(new Item(null, "P3K-PCT", "Paracetamol 500mg", "Demam", "strip", 2, 7000L, 4, false));
-        Item salep = inventoryRepository.saveItemIfAbsent(new Item(null, "P3K-SLP", "Salep Luka Ringan", "Luka", "tube", 2, 16000L, 2, false));
-        Item sarungTangan = inventoryRepository.saveItemIfAbsent(new Item(null, "P3K-SRG", "Sarung Tangan Nitril", "Perlindungan", "pasang", 5, 4500L, 5, true));
+    private List<Item> seedItems() {
+        return List.of(
+                inventoryRepository.saveItemIfAbsent(new Item(null, CODE_P3K_PLS, "Plester Luka", "Luka", "lembar", 10, 1500L, 10, true)),
+                inventoryRepository.saveItemIfAbsent(new Item(null, CODE_P3K_KAS, "Kasa Steril", "Luka", "pak", 5, 8000L, 4, true)),
+                inventoryRepository.saveItemIfAbsent(new Item(null, CODE_P3K_ANT, "Antiseptik Povidone", "Luka", "botol", 2, 18000L, 2, true)),
+                inventoryRepository.saveItemIfAbsent(new Item(null, "P3K-PRB", "Perban Elastis", "Cedera", "gulung", 2, 14000L, 2, true)),
+                inventoryRepository.saveItemIfAbsent(new Item(null, CODE_P3K_ORL, "Oralit", "Pencernaan", "saset", 10, 2500L, 6, true)),
+                inventoryRepository.saveItemIfAbsent(new Item(null, CODE_P3K_PCT, "Paracetamol 500mg", "Demam", "strip", 2, 7000L, 4, false)),
+                inventoryRepository.saveItemIfAbsent(new Item(null, "P3K-SLP", "Salep Luka Ringan", "Luka", "tube", 2, 16000L, 2, false)),
+                inventoryRepository.saveItemIfAbsent(new Item(null, "P3K-SRG", "Sarung Tangan Nitril", "Perlindungan", "pasang", 5, 4500L, 5, true))
+        );
+    }
 
-        List<Item> allItems = List.of(plester, kasa, antiseptik, perban, oralit, paracetamol, salep, sarungTangan);
+    private List<Box> seedBoxes() {
+        return List.of(
+                inventoryRepository.saveBoxIfAbsent(new Box(null, "A1", "Kotak Utama Putra Lt.1", "Asrama Putra", FLOOR_1)),
+                inventoryRepository.saveBoxIfAbsent(new Box(null, "A2", "Kotak Putra Lt.2", "Asrama Putra", "Lantai 2")),
+                inventoryRepository.saveBoxIfAbsent(new Box(null, "B1", "Kotak Utama Putri Lt.1", "Asrama Putri", FLOOR_1)),
+                inventoryRepository.saveBoxIfAbsent(new Box(null, "B2", "Kotak Putri Lt.2", "Asrama Putri", "Lantai 2")),
+                inventoryRepository.saveBoxIfAbsent(new Box(null, "C1", "Kotak Pos Jaga", "Pos Keamanan", FLOOR_1)),
+                inventoryRepository.saveBoxIfAbsent(new Box(null, "C2", "Kotak Ruang Bersama", "Gedung Serbaguna", FLOOR_1))
+        );
+    }
 
-        Box a1 = inventoryRepository.saveBoxIfAbsent(new Box(null, "A1", "Kotak Utama Putra Lt.1", "Asrama Putra", "Lantai 1"));
-        Box a2 = inventoryRepository.saveBoxIfAbsent(new Box(null, "A2", "Kotak Putra Lt.2", "Asrama Putra", "Lantai 2"));
-        Box b1 = inventoryRepository.saveBoxIfAbsent(new Box(null, "B1", "Kotak Utama Putri Lt.1", "Asrama Putri", "Lantai 1"));
-        Box b2 = inventoryRepository.saveBoxIfAbsent(new Box(null, "B2", "Kotak Putri Lt.2", "Asrama Putri", "Lantai 2"));
-        Box c1 = inventoryRepository.saveBoxIfAbsent(new Box(null, "C1", "Kotak Pos Jaga", "Pos Keamanan", "Lantai 1"));
-        Box c2 = inventoryRepository.saveBoxIfAbsent(new Box(null, "C2", "Kotak Ruang Bersama", "Gedung Serbaguna", "Lantai 1"));
-
-        List<Box> allBoxes = List.of(a1, a2, b1, b2, c1, c2);
-        for (Box box : allBoxes) {
-            for (Item item : allItems) {
+    private void seedBoxStandards(List<Box> boxes, List<Item> items) {
+        for (Box box : boxes) {
+            for (Item item : items) {
                 inventoryRepository.saveBoxStandardIfAbsent(new BoxStandard(box.id(), item.id(), item.parLevel()));
             }
         }
+    }
 
-        // Seed batches with realistic operational statuses (deterministic, zero personal data).
-        for (Box box : allBoxes) {
-            for (Item item : allItems) {
-                if (box.code().equals("A2") && item.code().equals("P3K-PLS")) {
-                    // Habis (0 usable)
-                    continue;
-                }
-                if (box.code().equals("B1") && item.code().equals("P3K-ANT")) {
-                    inventoryRepository.saveBatch(new Batch(null, item.id(), box.id(), "ANT-EXP-01",
-                            today.minusDays(180), today.minusDays(4), 2, true));
-                    inventoryRepository.saveBatch(new Batch(null, item.id(), box.id(), "ANT-OK-02",
-                            today.minusDays(30), today.plusDays(180), 2, true));
-                    continue;
-                }
-                if (box.code().equals("C1") && item.code().equals("P3K-ORL")) {
-                    inventoryRepository.saveBatch(new Batch(null, item.id(), box.id(), "ORL-SOON-01",
-                            today.minusDays(90), today.plusDays(6), 3, true));
-                    continue;
-                }
-                if (box.code().equals("A2") && item.code().equals("P3K-PCT")) {
-                    inventoryRepository.saveBatch(new Batch(null, item.id(), box.id(), "PCT-LOW-01",
-                            today.minusDays(40), today.plusDays(95), 2, true));
-                    continue;
-                }
-                if (box.code().equals("B2") && item.code().equals("P3K-KAS")) {
-                    inventoryRepository.saveBatch(new Batch(null, item.id(), box.id(), "KAS-LOW-01",
-                            today.minusDays(45), today.plusDays(25), 2, true));
-                    continue;
-                }
-                inventoryRepository.saveBatch(new Batch(
-                        null,
-                        item.id(),
-                        box.id(),
-                        item.code() + "-" + box.code(),
-                        today.minusDays(30),
-                        today.plusDays(160),
-                        item.parLevel() + 2,
-                        true
-                ));
+    private void seedSampleBatches(List<Box> boxes, List<Item> items, LocalDate today) {
+        for (Box box : boxes) {
+            for (Item item : items) {
+                seedPairBatches(box, item, today);
             }
         }
+    }
 
-        // Deterministic 12-week usage history with fixed seed 20261215L.
-        Random rng = new Random(20261215L);
+    private void seedPairBatches(Box box, Item item, LocalDate today) {
+        String pairKey = box.code() + ":" + item.code();
+        switch (pairKey) {
+            case "A2:" + CODE_P3K_PLS -> {
+                // Intentionally empty (0 usable) so the sample dashboard highlights an out-of-stock item.
+            }
+            case "B1:" + CODE_P3K_ANT -> {
+                inventoryRepository.saveBatch(new Batch(null, item.id(), box.id(), "ANT-EXP-01",
+                        today.minusDays(180), today.minusDays(4), 2, true));
+                inventoryRepository.saveBatch(new Batch(null, item.id(), box.id(), "ANT-OK-02",
+                        today.minusDays(30), today.plusDays(180), 2, true));
+            }
+            case "C1:" + CODE_P3K_ORL -> inventoryRepository.saveBatch(new Batch(null, item.id(), box.id(), "ORL-SOON-01",
+                    today.minusDays(90), today.plusDays(6), 3, true));
+            case "A2:" + CODE_P3K_PCT -> inventoryRepository.saveBatch(new Batch(null, item.id(), box.id(), "PCT-LOW-01",
+                    today.minusDays(40), today.plusDays(95), 2, true));
+            case "B2:" + CODE_P3K_KAS -> inventoryRepository.saveBatch(new Batch(null, item.id(), box.id(), "KAS-LOW-01",
+                    today.minusDays(45), today.plusDays(25), 2, true));
+            default -> inventoryRepository.saveBatch(new Batch(
+                    null,
+                    item.id(),
+                    box.id(),
+                    item.code() + "-" + box.code(),
+                    today.minusDays(30),
+                    today.plusDays(160),
+                    item.parLevel() + 2,
+                    true
+            ));
+        }
+    }
+
+    private void seedUsageHistory(
+            List<Item> allItems,
+            List<Box> allBoxes,
+            String actorUsername,
+            LocalDate today,
+            ZoneId zoneId
+    ) {
+        long[] seedState = {20261215L};
         List<String> categories = List.of("Luka ringan", "Demam", "Sakit perut", "Pekan olahraga");
         for (int week = 11; week >= 0; week--) {
-            int eventsInWeek = 3 + rng.nextInt(4);
+            int eventsInWeek = 3 + nextSeededInt(seedState, 4);
             for (int e = 0; e < eventsInWeek; e++) {
-                Item item = allItems.get(rng.nextInt(5));
-                Box box = allBoxes.get(rng.nextInt(allBoxes.size()));
-                int qty = 1 + rng.nextInt(3);
-                LocalDate txDate = today.minusWeeks(week).minusDays(rng.nextInt(6));
-                Instant ts = txDate.atTime(9 + rng.nextInt(10), 15).atZone(zoneId).toInstant();
+                Item item = allItems.get(nextSeededInt(seedState, 5));
+                Box box = allBoxes.get(nextSeededInt(seedState, allBoxes.size()));
+                int qty = 1 + nextSeededInt(seedState, 3);
+                LocalDate txDate = today.minusWeeks(week).minusDays(nextSeededInt(seedState, 6));
+                Instant ts = txDate.atTime(9 + nextSeededInt(seedState, 10), 15).atZone(zoneId).toInstant();
                 inventoryRepository.saveTransaction(new StockTransaction(
                         null,
                         "PAKAI",
@@ -474,14 +509,21 @@ public class DashboardUseCase {
                         box.id(),
                         null,
                         qty,
-                        categories.get(rng.nextInt(categories.size())),
+                        categories.get(nextSeededInt(seedState, categories.size())),
                         actorUsername,
                         ts,
                         true
                 ));
             }
         }
+    }
 
+    private static int nextSeededInt(long[] state, int bound) {
+        state[0] = (state[0] * 1103515245L + 12345L) & 0x7fffffffL;
+        return (int) (state[0] % bound);
+    }
+
+    private void seedSampleProcurements() {
         inventoryRepository.saveProcurement(new ProcurementRequest(
                 null,
                 "DIAJUKAN",

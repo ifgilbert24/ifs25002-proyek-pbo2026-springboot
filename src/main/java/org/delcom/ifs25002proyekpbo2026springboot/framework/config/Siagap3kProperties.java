@@ -2,6 +2,7 @@ package org.delcom.ifs25002proyekpbo2026springboot.framework.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.net.URI;
 import java.util.Locale;
 import java.util.Set;
 
@@ -13,9 +14,10 @@ public class Siagap3kProperties {
 
     private Db db = new Db();
     private String rootUsername = "admin";
-    private String rootPassword = "admin";
+    private String rootPassword = "";
     private boolean demoEnabled = true;
-    private String rememberMeKey = "siagap3k-remember-me-dev-key-2026";
+    private String demoAccessCode = "";
+    private String rememberMeKey = "";
     private String uploadDir = "uploads";
     private String aiEndpoint = "";
     private String aiKey = "";
@@ -27,7 +29,7 @@ public class Siagap3kProperties {
         private int port = 5432;
         private String database = "siagap3k";
         private String username = "postgres";
-        private String password = "postgres";
+        private String password = "";
         private String h2Url = "jdbc:h2:file:./data/siagap3k;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH";
 
         public String getConnection() {
@@ -119,6 +121,14 @@ public class Siagap3kProperties {
         this.demoEnabled = demoEnabled;
     }
 
+    public String getDemoAccessCode() {
+        return demoAccessCode;
+    }
+
+    public void setDemoAccessCode(String demoAccessCode) {
+        this.demoAccessCode = demoAccessCode;
+    }
+
     public String getRememberMeKey() {
         return rememberMeKey;
     }
@@ -175,7 +185,19 @@ public class Siagap3kProperties {
         if (PLACEHOLDER_KEYS.contains(trimmedKey)) {
             return false;
         }
-        String trimmedEndpoint = aiEndpoint.trim().toLowerCase(Locale.ROOT);
-        return trimmedEndpoint.startsWith("http://") || trimmedEndpoint.startsWith("https://");
+        try {
+            URI uri = URI.create(aiEndpoint.trim());
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if ("https".equalsIgnoreCase(scheme)) {
+                return host != null && !host.isBlank();
+            }
+            if ("http".equalsIgnoreCase(scheme)) {
+                return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host);
+            }
+            return false;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
     }
 }

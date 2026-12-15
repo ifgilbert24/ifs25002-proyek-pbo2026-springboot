@@ -8,8 +8,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class AiGuardrail {
-    private static final Pattern EMAIL_PATTERN = Pattern.compile("[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}");
-    private static final Pattern PHONE_PATTERN = Pattern.compile("(\\+?\\d[\\d\\s-]{7,}\\d)");
+    private static final Pattern EMAIL_PATTERN = Pattern.compile(
+            "[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9-]{1,63}(?:\\.[a-zA-Z0-9-]{1,63}){0,6}\\.[a-zA-Z]{2,10}"
+    );
+    private static final Pattern PHONE_PATTERN = Pattern.compile("\\+?\\d(?:[\\s-]?+\\d){7,15}");
     private static final Pattern NUMBER_PATTERN = Pattern.compile("\\b\\d+(?:[.,]\\d+)?\\b");
 
     private static final List<String> MEDICAL_QUESTION_TERMS = List.of(
@@ -30,10 +32,10 @@ public final class AiGuardrail {
             "2025", "2026", "2027", "2028", "2029", "2030"
     );
 
-    private static final Pattern MARKDOWN_BOLD_PATTERN = Pattern.compile("\\*\\*(.+?)\\*\\*");
-    private static final Pattern MARKDOWN_UNDERSCORE_PATTERN = Pattern.compile("__(.+?)__");
+    private static final Pattern MARKDOWN_BOLD_PATTERN = Pattern.compile("\\*\\*([^*\\n]{1,300})\\*\\*");
+    private static final Pattern MARKDOWN_UNDERSCORE_PATTERN = Pattern.compile("__([^_\\n]{1,300})__");
     private static final Pattern MARKDOWN_HEADER_PATTERN = Pattern.compile("(?m)^#{1,6}\\s+");
-    private static final Pattern MARKDOWN_BACKTICK_PATTERN = Pattern.compile("`([^`]+)`");
+    private static final Pattern MARKDOWN_BACKTICK_PATTERN = Pattern.compile("`([^`\\n]{1,200})`");
 
     private AiGuardrail() {
     }

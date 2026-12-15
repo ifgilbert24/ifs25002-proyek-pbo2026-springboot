@@ -11,6 +11,7 @@ import java.io.Serializable;
 import java.security.Principal;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 
 public record Siagap3kPrincipal(
         Long id,
@@ -63,14 +64,18 @@ public record Siagap3kPrincipal(
     }
 
     public String initials() {
-        String[] parts = displayName.trim().split("\\s+");
+        String[] parts = (displayName == null ? "" : displayName).trim().split("\\s+");
         if (parts.length == 0 || parts[0].isEmpty()) {
             return "SP";
         }
         if (parts.length == 1) {
-            return parts[0].substring(0, Math.min(2, parts[0].length())).toUpperCase();
+            return parts[0].substring(0, Math.min(2, parts[0].length())).toUpperCase(Locale.ROOT);
         }
-        return ("" + parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase();
+        return ("" + parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase(Locale.ROOT);
+    }
+
+    public User toDomainUser() {
+        return toDomainUser("session-placeholder");
     }
 
     public User toDomainUser(String placeholderHash) {

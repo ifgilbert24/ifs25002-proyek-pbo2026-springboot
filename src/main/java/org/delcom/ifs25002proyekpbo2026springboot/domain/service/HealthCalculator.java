@@ -27,6 +27,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -34,6 +35,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 public final class HealthCalculator {
@@ -44,43 +46,125 @@ public final class HealthCalculator {
     private static final DateTimeFormatter ACTIVITY_TIME = DateTimeFormatter
             .ofPattern("dd MMM, HH:mm", Locale.forLanguageTag("id-ID"));
 
-    private record PairKey(Long boxId, Long itemId) {
-    }
+    private static final String SEVERITY_KRITIS = "KRITIS";
+    private static final String TX_PAKAI = "PAKAI";
+    private static final String ACTION_ORDER = "ORDER";
+    private static final String LABEL_ORDER = "Pesan";
 
-    private record SnapshotCounts(int out, int low, int expiringSoon) {
-    }
-
-    private HealthCalculator() {
-    }
-
-    public static DashboardSummary calculate(
+    public record MetricContext(
             LocalDate today,
             ZoneId zoneId,
             int requestedWeeks,
             String categoryFilter,
+            boolean aiConfigured,
+            long activeUsers,
+            long failedLogins24h
+    ) {
+    }
+
+    public record InventoryData(
             List<Item> items,
             List<Box> boxes,
             List<BoxStandard> standards,
             List<Batch> batches,
             List<StockTransaction> periodTransactions,
             List<StockTransaction> recentTransactions,
-            List<ProcurementRequest> procurements,
-            boolean aiConfigured,
-            long activeUsers,
-            long failedLogins24h,
-            long sampleBatches
+            List<ProcurementRequest> procurements
     ) {
-        int weeks = (requestedWeeks == 4 || requestedWeeks == 26) ? requestedWeeks : 12;
-        Map<Long, Item> itemById = items.stream().collect(Collectors.toMap(Item::id, i -> i));
-        Map<Long, Box> boxById = boxes.stream().collect(Collectors.toMap(Box::id, b -> b));
+    }
 
-        boolean emptyInventory = boxes.isEmpty() || standards.isEmpty();
+    private record PairKey(Long boxId, Long itemId) {
+    }
+
+    private record SnapshotCounts(int out, int low, int expiringSoon) {
+    }
+
+    private record StandardEvaluation(int totalMandatory, int safeMandatory, int outCount, int lowCount) {
+    }
+
+    private HealthCalculator() {
+    }
+
+    public static DashboardSummary calculate(MetricContext ctx, InventoryData data, long sampleBatches) {
+        int weeks = (ctx.requestedWeeks() == 4 || ctx.requestedWeeks() == 26) ? ctx.requestedWeeks() : 12;
+        Map<Long, Item> itemById = data.items().stream().collect(Collectors.toMap(Item::id, Function.identity()));
+        Map<Long, Box> boxById = data.boxes().stream().collect(Collectors.toMap(Box::id, Function.identity()));
+
+        boolean emptyInventory = data.boxes().isEmpty() || data.standards().isEmpty();
         boolean sampleMode = sampleBatches > 0;
 
         Map<PairKey, Integer> usableQty = new HashMap<>();
         Map<PairKey, Boolean> hasExpired = new HashMap<>();
-        int expiringSoonBatches = 0;
+        int expiringSoonBatches = indexBatches(ctx.today(), data.batches(), usableQty, hasExpired);
 
+        Map<Long, Integer> neededUnitsByItem = new HashMap<>();
+        List<DashboardTask> tasks = new ArrayList<>();
+        StandardEvaluation eval = evaluateStandards(
+                data.standards(), itemById, boxById, usableQty, hasExpired, neededUnitsByItem, tasks
+        );
+        appendExpiryTasks(ctx.today(), data.batches(), itemById, boxById, tasks);
+
+        tasks.sort(Comparator.comparingInt(t -> severityRank(t.severity())));
+        List<DashboardTask> topTasks = tasks.size() > 6 ? tasks.subList(0, 6) : tasks;
+
+        HealthMetric health = resolveHealthMetric(emptyInventory, eval);
+        SnapshotCounts sevenDaysAgo = computeSevenDaysAgo(ctx.today().minusDays(7), ctx.zoneId(), itemById, data);
+        KpiSet kpis = new KpiSet(
+                new KpiMetric(eval.outCount(), eval.outCount() - sevenDaysAgo.out()),
+                new KpiMetric(eval.lowCount(), eval.lowCount() - sevenDaysAgo.low()),
+                new KpiMetric(expiringSoonBatches, expiringSoonBatches - sevenDaysAgo.expiringSoon()),
+                computeProcurementKpi(neededUnitsByItem, itemById)
+        );
+
+        List<WeeklyUsagePoint> usageWeekly = computeWeeklyUsage(
+                ctx.today(), ctx.zoneId(), weeks, ctx.categoryFilter(), itemById, data.periodTransactions()
+        );
+        List<BoxHealthTile> boxTiles = computeBoxTiles(data.boxes(), data.standards(), usableQty, hasExpired);
+        List<TopItemMetric> topItems = computeTopItems(
+                ctx.today().minusWeeks(weeks), ctx.zoneId(), ctx.categoryFilter(), itemById, data.periodTransactions()
+        );
+        List<ActivityItem> activityItems = buildActivityItems(
+                ctx.zoneId(), itemById, boxById, data.recentTransactions()
+        );
+        List<PendingApprovalItem> pendingApprovals = extractPendingApprovals(data.procurements());
+        BudgetOverview budgetOverview = buildBudgetOverview(data.procurements());
+        AiSummaryBlock aiBlock = buildAiSummaryBlock(
+                ctx, emptyInventory, eval, expiringSoonBatches, data.boxes().size()
+        );
+        SystemStatusBlock systemStatus = new SystemStatusBlock(
+                ctx.aiConfigured(), ctx.activeUsers(), ctx.failedLogins24h(), sampleBatches
+        );
+
+        boolean allSafe = !emptyInventory && topTasks.isEmpty() && eval.outCount() == 0 && eval.lowCount() == 0;
+        return new DashboardSummary(
+                Instant.now(),
+                Role.PETUGAS,
+                sampleMode,
+                emptyInventory,
+                allSafe,
+                topTasks.size() + pendingApprovals.size(),
+                health,
+                kpis,
+                topTasks,
+                usageWeekly,
+                boxTiles,
+                topItems,
+                activityItems,
+                aiBlock,
+                pendingApprovals,
+                budgetOverview,
+                systemStatus
+        );
+    }
+
+    private static int indexBatches(
+            LocalDate today,
+            List<Batch> batches,
+            Map<PairKey, Integer> usableQty,
+            Map<PairKey, Boolean> hasExpired
+    ) {
+        int expiringSoon = 0;
+        LocalDate warningLimit = today.plusDays(30);
         for (Batch b : batches) {
             if (b.qtyRemaining() <= 0) {
                 continue;
@@ -88,21 +172,29 @@ public final class HealthCalculator {
             PairKey key = new PairKey(b.boxId(), b.itemId());
             if (b.expiryDate().isBefore(today)) {
                 hasExpired.put(key, Boolean.TRUE);
-            } else {
-                usableQty.merge(key, b.qtyRemaining(), Integer::sum);
-                if (!b.expiryDate().isAfter(today.plusDays(30))) {
-                    expiringSoonBatches++;
-                }
+                continue;
+            }
+            usableQty.merge(key, b.qtyRemaining(), Integer::sum);
+            if (!b.expiryDate().isAfter(warningLimit)) {
+                expiringSoon++;
             }
         }
+        return expiringSoon;
+    }
 
+    private static StandardEvaluation evaluateStandards(
+            List<BoxStandard> standards,
+            Map<Long, Item> itemById,
+            Map<Long, Box> boxById,
+            Map<PairKey, Integer> usableQty,
+            Map<PairKey, Boolean> hasExpired,
+            Map<Long, Integer> neededUnitsByItem,
+            List<DashboardTask> tasks
+    ) {
         int totalMandatory = 0;
         int safeMandatory = 0;
         int outCount = 0;
         int lowCount = 0;
-
-        Map<Long, Integer> neededUnitsByItem = new HashMap<>();
-        List<DashboardTask> tasks = new ArrayList<>();
 
         for (BoxStandard std : standards) {
             Item item = itemById.get(std.itemId());
@@ -122,50 +214,60 @@ public final class HealthCalculator {
             }
 
             if (qty == 0) {
-                if (item.mandatory()) {
-                    outCount++;
-                }
-                int need = Math.max(std.parLevel() * 2, std.parLevel() + 2);
-                neededUnitsByItem.merge(item.id(), need, Integer::sum);
-                if (item.mandatory()) {
-                    tasks.add(new DashboardTask(
-                            "OUT-" + box.id() + "-" + item.id(),
-                            "KRITIS",
-                            item.id(),
-                            item.name(),
-                            box.id(),
-                            box.code(),
-                            null,
-                            roundToPack(need, item.packSize()),
-                            "Stok habis, segera pesan ulang",
-                            "ORDER",
-                            "Pesan"
-                    ));
-                }
+                outCount += item.mandatory() ? 1 : 0;
+                recordLowOrOutTask(box, item, std.parLevel(), 0, true, neededUnitsByItem, tasks);
             } else if (qty <= std.parLevel()) {
-                if (item.mandatory()) {
-                    lowCount++;
-                }
-                int need = Math.max(1, (std.parLevel() * 2) - qty);
-                neededUnitsByItem.merge(item.id(), need, Integer::sum);
-                if (item.mandatory()) {
-                    tasks.add(new DashboardTask(
-                            "LOW-" + box.id() + "-" + item.id(),
-                            "PERHATIAN",
-                            item.id(),
-                            item.name(),
-                            box.id(),
-                            box.code(),
-                            null,
-                            roundToPack(need, item.packSize()),
-                            "Sisa " + qty + " " + item.unit() + " (par " + std.parLevel() + ")",
-                            "ORDER",
-                            "Pesan"
-                    ));
-                }
+                lowCount += item.mandatory() ? 1 : 0;
+                recordLowOrOutTask(box, item, std.parLevel(), qty, false, neededUnitsByItem, tasks);
             }
         }
+        return new StandardEvaluation(totalMandatory, safeMandatory, outCount, lowCount);
+    }
 
+    private static void recordLowOrOutTask(
+            Box box,
+            Item item,
+            int parLevel,
+            int qty,
+            boolean isOut,
+            Map<Long, Integer> neededUnitsByItem,
+            List<DashboardTask> tasks
+    ) {
+        int need = isOut
+                ? Math.max(parLevel * 2, parLevel + 2)
+                : Math.max(1, (parLevel * 2) - qty);
+        neededUnitsByItem.merge(item.id(), need, Integer::sum);
+        if (!item.mandatory()) {
+            return;
+        }
+        String taskId = (isOut ? "OUT-" : "LOW-") + box.id() + "-" + item.id();
+        String severity = isOut ? SEVERITY_KRITIS : "PERHATIAN";
+        String reason = isOut
+                ? "Stok habis, segera pesan ulang"
+                : "Sisa " + qty + " " + item.unit() + " (par " + parLevel + ")";
+        tasks.add(new DashboardTask(
+                taskId,
+                severity,
+                item.id(),
+                item.name(),
+                box.id(),
+                box.code(),
+                null,
+                roundToPack(need, item.packSize()),
+                reason,
+                ACTION_ORDER,
+                LABEL_ORDER
+        ));
+    }
+
+    private static void appendExpiryTasks(
+            LocalDate today,
+            List<Batch> batches,
+            Map<Long, Item> itemById,
+            Map<Long, Box> boxById,
+            List<DashboardTask> tasks
+    ) {
+        LocalDate soonLimit = today.plusDays(14);
         for (Batch b : batches) {
             if (b.qtyRemaining() <= 0) {
                 continue;
@@ -189,8 +291,8 @@ public final class HealthCalculator {
                         "DISPOSE",
                         "Musnahkan"
                 ));
-            } else if (!b.expiryDate().isAfter(today.plusDays(14))) {
-                long daysLeft = Math.max(0L, java.time.temporal.ChronoUnit.DAYS.between(today, b.expiryDate()));
+            } else if (!b.expiryDate().isAfter(soonLimit)) {
+                long daysLeft = Math.max(0L, ChronoUnit.DAYS.between(today, b.expiryDate()));
                 tasks.add(new DashboardTask(
                         "SOON-" + b.id(),
                         "SEGERA",
@@ -206,33 +308,28 @@ public final class HealthCalculator {
                 ));
             }
         }
+    }
 
-        tasks.sort(Comparator.comparingInt(t -> severityRank(t.severity())));
-        List<DashboardTask> topTasks = tasks.size() > 6 ? tasks.subList(0, 6) : tasks;
-
-        int healthPercent = emptyInventory || totalMandatory == 0
-                ? 0
-                : (int) Math.round((safeMandatory * 100.0) / totalMandatory);
-        String healthLevel;
-        String healthLabel;
+    private static HealthMetric resolveHealthMetric(boolean emptyInventory, StandardEvaluation eval) {
+        int total = eval.totalMandatory();
+        int safe = eval.safeMandatory();
+        int percent = (emptyInventory || total == 0) ? 0 : (int) Math.round((safe * 100.0) / total);
         if (emptyInventory) {
-            healthLevel = "KOSONG";
-            healthLabel = "Belum ada data";
-        } else if (healthPercent >= 90) {
-            healthLevel = "BAIK";
-            healthLabel = "Baik";
-        } else if (healthPercent >= 70) {
-            healthLevel = "PERLU_PERHATIAN";
-            healthLabel = "Perlu perhatian";
-        } else {
-            healthLevel = "KRITIS";
-            healthLabel = "Kritis";
+            return new HealthMetric(percent, safe, total, "KOSONG", "Belum ada data");
         }
+        if (percent >= 90) {
+            return new HealthMetric(percent, safe, total, "BAIK", "Baik");
+        }
+        if (percent >= 70) {
+            return new HealthMetric(percent, safe, total, "PERLU_PERHATIAN", "Perlu perhatian");
+        }
+        return new HealthMetric(percent, safe, total, SEVERITY_KRITIS, "Kritis");
+    }
 
-        SnapshotCounts sevenDaysAgo = computeSevenDaysAgo(
-                today.minusDays(7), zoneId, itemById, standards, batches, periodTransactions
-        );
-
+    private static ProcurementKpi computeProcurementKpi(
+            Map<Long, Integer> neededUnitsByItem,
+            Map<Long, Item> itemById
+    ) {
         int procurementItems = 0;
         long procurementCost = 0L;
         for (Map.Entry<Long, Integer> entry : neededUnitsByItem.entrySet()) {
@@ -244,46 +341,43 @@ public final class HealthCalculator {
             procurementItems++;
             procurementCost += (long) packs * item.packSize() * item.unitPrice();
         }
+        return new ProcurementKpi(procurementItems, procurementCost);
+    }
 
-        KpiSet kpis = new KpiSet(
-                new KpiMetric(outCount, outCount - sevenDaysAgo.out()),
-                new KpiMetric(lowCount, lowCount - sevenDaysAgo.low()),
-                new KpiMetric(expiringSoonBatches, expiringSoonBatches - sevenDaysAgo.expiringSoon()),
-                new ProcurementKpi(procurementItems, procurementCost)
-        );
-
-        List<WeeklyUsagePoint> usageWeekly = computeWeeklyUsage(
-                today, zoneId, weeks, categoryFilter, itemById, periodTransactions
-        );
-
-        List<BoxHealthTile> boxTiles = computeBoxTiles(
-                boxes, standards, usableQty, hasExpired
-        );
-
-        List<TopItemMetric> topItems = computeTopItems(
-                today.minusWeeks(weeks), zoneId, categoryFilter, itemById, periodTransactions
-        );
-
-        List<ActivityItem> activityItems = recentTransactions.stream()
+    private static List<ActivityItem> buildActivityItems(
+            ZoneId zoneId,
+            Map<Long, Item> itemById,
+            Map<Long, Box> boxById,
+            List<StockTransaction> recentTransactions
+    ) {
+        return recentTransactions.stream()
                 .limit(8)
-                .map(tx -> {
-                    Item item = itemById.get(tx.itemId());
-                    Box box = boxById.get(tx.boxId());
-                    String itemName = item != null ? item.name() : "Item";
-                    String boxCode = box != null ? box.code() : "-";
-                    String verb = switch (tx.txType()) {
-                        case "PAKAI" -> "Pemakaian " + tx.qty() + " " + itemName + " di " + boxCode;
-                        case "TERIMA" -> "Penerimaan " + tx.qty() + " " + itemName + " ke " + boxCode;
-                        case "MUSNAH" -> "Pemusnahan " + tx.qty() + " " + itemName + " kedaluwarsa di " + boxCode;
-                        case "LAPOR" -> "Laporan kondisi " + itemName + " di " + boxCode;
-                        default -> tx.txType() + " " + tx.qty() + " " + itemName + " di " + boxCode;
-                    };
-                    String tsText = ACTIVITY_TIME.withZone(zoneId).format(tx.createdAt());
-                    return new ActivityItem(tsText, verb, tx.actorUsername());
-                })
+                .map(tx -> toActivityItem(zoneId, itemById, boxById, tx))
                 .toList();
+    }
 
-        List<PendingApprovalItem> pendingApprovals = procurements.stream()
+    private static ActivityItem toActivityItem(
+            ZoneId zoneId,
+            Map<Long, Item> itemById,
+            Map<Long, Box> boxById,
+            StockTransaction tx
+    ) {
+        Item item = itemById.get(tx.itemId());
+        Box box = boxById.get(tx.boxId());
+        String itemName = item != null ? item.name() : "Item";
+        String boxCode = box != null ? box.code() : "-";
+        String verb = switch (tx.txType()) {
+            case TX_PAKAI -> "Pemakaian " + tx.qty() + " " + itemName + " di " + boxCode;
+            case "TERIMA" -> "Penerimaan " + tx.qty() + " " + itemName + " ke " + boxCode;
+            case "MUSNAH" -> "Pemusnahan " + tx.qty() + " " + itemName + " kedaluwarsa di " + boxCode;
+            case "LAPOR" -> "Laporan kondisi " + itemName + " di " + boxCode;
+            default -> tx.txType() + " " + tx.qty() + " " + itemName + " di " + boxCode;
+        };
+        return new ActivityItem(ACTIVITY_TIME.withZone(zoneId).format(tx.createdAt()), verb, tx.actorUsername());
+    }
+
+    private static List<PendingApprovalItem> extractPendingApprovals(List<ProcurementRequest> procurements) {
+        return procurements.stream()
                 .filter(p -> "DIAJUKAN".equalsIgnoreCase(p.status()))
                 .map(p -> new PendingApprovalItem(
                         p.id(),
@@ -296,7 +390,9 @@ public final class HealthCalculator {
                         p.status()
                 ))
                 .toList();
+    }
 
+    private static BudgetOverview buildBudgetOverview(List<ProcurementRequest> procurements) {
         long monthlyBudget = procurements.stream()
                 .mapToLong(ProcurementRequest::budgetAmount)
                 .max()
@@ -306,52 +402,30 @@ public final class HealthCalculator {
                 .mapToLong(ProcurementRequest::totalAmount)
                 .sum();
         int budgetPercent = monthlyBudget <= 0 ? 0 : (int) Math.min(100, Math.round((committed * 100.0) / monthlyBudget));
-        BudgetOverview budgetOverview = new BudgetOverview(monthlyBudget, committed, budgetPercent);
+        return new BudgetOverview(monthlyBudget, committed, budgetPercent);
+    }
 
+    private static AiSummaryBlock buildAiSummaryBlock(
+            MetricContext ctx,
+            boolean emptyInventory,
+            StandardEvaluation eval,
+            int expiringSoonBatches,
+            int boxCount
+    ) {
         String aiText;
         if (emptyInventory) {
             aiText = "Belum ada data kotak atau stok yang tercatat. Muat data contoh atau tambahkan kotak pertama untuk mulai memantau.";
-        } else if (outCount == 0 && lowCount == 0 && expiringSoonBatches == 0) {
-            aiText = "Seluruh " + boxes.size() + " kotak P3K dalam kondisi aman. Tidak ada item wajib yang habis atau mendekati kedaluwarsa dalam 30 hari.";
+        } else if (eval.outCount() == 0 && eval.lowCount() == 0 && expiringSoonBatches == 0) {
+            aiText = "Seluruh " + boxCount + " kotak P3K dalam kondisi aman. Tidak ada item wajib yang habis atau mendekati kedaluwarsa dalam 30 hari.";
         } else {
-            aiText = safeMandatory + " dari " + totalMandatory + " pasangan item wajib aman. Terdapat "
-                    + outCount + " item habis, " + lowCount + " menipis, dan " + expiringSoonBatches
+            aiText = eval.safeMandatory() + " dari " + eval.totalMandatory() + " pasangan item wajib aman. Terdapat "
+                    + eval.outCount() + " item habis, " + eval.lowCount() + " menipis, dan " + expiringSoonBatches
                     + " batch kedaluwarsa dalam 30 hari. Prioritaskan pengadaan item kritis lebih dulu.";
         }
-        AiSummaryBlock aiBlock = new AiSummaryBlock(
-                aiConfigured,
+        return new AiSummaryBlock(
+                ctx.aiConfigured(),
                 aiText,
-                "Data " + today.format(BASIS_DATE) + ", " + boxes.size() + " kotak"
-        );
-
-        SystemStatusBlock systemStatus = new SystemStatusBlock(
-                aiConfigured,
-                activeUsers,
-                failedLogins24h,
-                sampleBatches
-        );
-
-        boolean allSafe = !emptyInventory && topTasks.isEmpty() && outCount == 0 && lowCount == 0;
-        int actionableCount = topTasks.size() + pendingApprovals.size();
-
-        return new DashboardSummary(
-                Instant.now(),
-                Role.PETUGAS,
-                sampleMode,
-                emptyInventory,
-                allSafe,
-                actionableCount,
-                new HealthMetric(healthPercent, safeMandatory, totalMandatory, healthLevel, healthLabel),
-                kpis,
-                topTasks,
-                usageWeekly,
-                boxTiles,
-                topItems,
-                activityItems,
-                aiBlock,
-                pendingApprovals,
-                budgetOverview,
-                systemStatus
+                "Data " + ctx.today().format(BASIS_DATE) + ", " + boxCount + " kotak"
         );
     }
 
@@ -361,85 +435,32 @@ public final class HealthCalculator {
                     .filter(a -> a.actorUsername().equalsIgnoreCase(actorUsername))
                     .toList();
             return new DashboardSummary(
-                    full.generatedAt(),
-                    role,
-                    full.sampleMode(),
-                    full.emptyInventory(),
-                    full.allSafe(),
-                    0,
-                    full.health(),
-                    null,
-                    List.of(),
-                    List.of(),
-                    full.boxes(),
-                    List.of(),
-                    ownActivity,
-                    null,
-                    List.of(),
-                    null,
-                    null
+                    full.generatedAt(), role, full.sampleMode(), full.emptyInventory(), full.allSafe(),
+                    0, full.health(), null, List.of(), List.of(), full.boxes(), List.of(),
+                    ownActivity, null, List.of(), null, null
             );
         }
         if (role == Role.PEMBINA) {
             return new DashboardSummary(
-                    full.generatedAt(),
-                    role,
-                    full.sampleMode(),
-                    full.emptyInventory(),
-                    full.allSafe(),
-                    full.pendingApprovals().size(),
-                    full.health(),
-                    full.kpis(),
-                    List.of(),
-                    full.usageWeekly(),
-                    full.boxes(),
-                    full.topItems(),
-                    full.activity(),
-                    full.ai(),
-                    full.pendingApprovals(),
-                    full.budgetOverview(),
-                    null
+                    full.generatedAt(), role, full.sampleMode(), full.emptyInventory(), full.allSafe(),
+                    full.pendingApprovals().size(), full.health(), full.kpis(), List.of(),
+                    full.usageWeekly(), full.boxes(), full.topItems(), full.activity(),
+                    full.ai(), full.pendingApprovals(), full.budgetOverview(), null
             );
         }
         if (role == Role.ADMIN) {
             return new DashboardSummary(
-                    full.generatedAt(),
-                    role,
-                    full.sampleMode(),
-                    full.emptyInventory(),
-                    full.allSafe(),
-                    full.tasks().size(),
-                    full.health(),
-                    full.kpis(),
-                    full.tasks(),
-                    full.usageWeekly(),
-                    full.boxes(),
-                    full.topItems(),
-                    full.activity(),
-                    full.ai(),
-                    List.of(),
-                    null,
-                    full.systemStatus()
+                    full.generatedAt(), role, full.sampleMode(), full.emptyInventory(), full.allSafe(),
+                    full.tasks().size(), full.health(), full.kpis(), full.tasks(),
+                    full.usageWeekly(), full.boxes(), full.topItems(), full.activity(),
+                    full.ai(), List.of(), null, full.systemStatus()
             );
         }
         return new DashboardSummary(
-                full.generatedAt(),
-                Role.PETUGAS,
-                full.sampleMode(),
-                full.emptyInventory(),
-                full.allSafe(),
-                full.tasks().size(),
-                full.health(),
-                full.kpis(),
-                full.tasks(),
-                full.usageWeekly(),
-                full.boxes(),
-                full.topItems(),
-                full.activity(),
-                full.ai(),
-                List.of(),
-                null,
-                null
+                full.generatedAt(), Role.PETUGAS, full.sampleMode(), full.emptyInventory(), full.allSafe(),
+                full.tasks().size(), full.health(), full.kpis(), full.tasks(),
+                full.usageWeekly(), full.boxes(), full.topItems(), full.activity(),
+                full.ai(), List.of(), null, null
         );
     }
 
@@ -447,43 +468,15 @@ public final class HealthCalculator {
             LocalDate pastDate,
             ZoneId zoneId,
             Map<Long, Item> itemById,
-            List<BoxStandard> standards,
-            List<Batch> batches,
-            List<StockTransaction> txs
+            InventoryData data
     ) {
-        Map<PairKey, Integer> netChangeAfterPast = new HashMap<>();
-        for (StockTransaction tx : txs) {
-            LocalDate txDate = tx.createdAt().atZone(zoneId).toLocalDate();
-            if (!txDate.isAfter(pastDate)) {
-                continue;
-            }
-            PairKey key = new PairKey(tx.boxId(), tx.itemId());
-            int delta = switch (tx.txType()) {
-                case "PAKAI", "MUSNAH" -> tx.qty();
-                case "TERIMA" -> -tx.qty();
-                default -> 0;
-            };
-            netChangeAfterPast.merge(key, delta, Integer::sum);
-        }
-
+        Map<PairKey, Integer> netChangeAfterPast = computeNetChangeAfter(pastDate, zoneId, data.periodTransactions());
         Map<PairKey, Integer> pastUsable = new HashMap<>();
-        int pastExpiring = 0;
-        for (Batch b : batches) {
-            if (b.receivedDate().isAfter(pastDate)) {
-                continue;
-            }
-            if (!b.expiryDate().isBefore(pastDate) && b.qtyRemaining() > 0) {
-                PairKey key = new PairKey(b.boxId(), b.itemId());
-                pastUsable.merge(key, b.qtyRemaining(), Integer::sum);
-                if (!b.expiryDate().isAfter(pastDate.plusDays(30))) {
-                    pastExpiring++;
-                }
-            }
-        }
+        int pastExpiring = collectPastBatches(pastDate, data.batches(), pastUsable);
 
         int pastOut = 0;
         int pastLow = 0;
-        for (BoxStandard std : standards) {
+        for (BoxStandard std : data.standards()) {
             Item item = itemById.get(std.itemId());
             if (item == null || !item.mandatory()) {
                 continue;
@@ -499,6 +492,47 @@ public final class HealthCalculator {
         return new SnapshotCounts(pastOut, pastLow, pastExpiring);
     }
 
+    private static Map<PairKey, Integer> computeNetChangeAfter(
+            LocalDate pastDate,
+            ZoneId zoneId,
+            List<StockTransaction> txs
+    ) {
+        Map<PairKey, Integer> netChange = new HashMap<>();
+        for (StockTransaction tx : txs) {
+            if (!tx.createdAt().atZone(zoneId).toLocalDate().isAfter(pastDate)) {
+                continue;
+            }
+            PairKey key = new PairKey(tx.boxId(), tx.itemId());
+            int delta = switch (tx.txType()) {
+                case TX_PAKAI, "MUSNAH" -> tx.qty();
+                case "TERIMA" -> -tx.qty();
+                default -> 0;
+            };
+            netChange.merge(key, delta, Integer::sum);
+        }
+        return netChange;
+    }
+
+    private static int collectPastBatches(
+            LocalDate pastDate,
+            List<Batch> batches,
+            Map<PairKey, Integer> pastUsable
+    ) {
+        int pastExpiring = 0;
+        LocalDate limit = pastDate.plusDays(30);
+        for (Batch b : batches) {
+            if (b.receivedDate().isAfter(pastDate) || b.expiryDate().isBefore(pastDate) || b.qtyRemaining() <= 0) {
+                continue;
+            }
+            PairKey key = new PairKey(b.boxId(), b.itemId());
+            pastUsable.merge(key, b.qtyRemaining(), Integer::sum);
+            if (!b.expiryDate().isAfter(limit)) {
+                pastExpiring++;
+            }
+        }
+        return pastExpiring;
+    }
+
     private static List<WeeklyUsagePoint> computeWeeklyUsage(
             LocalDate today,
             ZoneId zoneId,
@@ -512,12 +546,7 @@ public final class HealthCalculator {
 
         Map<LocalDate, Integer> unitsByWeek = new HashMap<>();
         for (StockTransaction tx : txs) {
-            if (!"PAKAI".equals(tx.txType())) {
-                continue;
-            }
-            Item item = itemById.get(tx.itemId());
-            if (categoryFilter != null && !categoryFilter.isBlank()
-                    && (item == null || !categoryFilter.equalsIgnoreCase(item.category()))) {
+            if (!matchesUsageFilter(tx, categoryFilter, itemById)) {
                 continue;
             }
             LocalDate weekStart = tx.createdAt().atZone(zoneId).toLocalDate()
@@ -546,44 +575,45 @@ public final class HealthCalculator {
     ) {
         Map<Long, List<BoxStandard>> standardsByBox = standards.stream()
                 .collect(Collectors.groupingBy(BoxStandard::boxId));
-
         return boxes.stream()
                 .limit(12)
-                .map(box -> {
-                    List<BoxStandard> boxStandards = standardsByBox.getOrDefault(box.id(), List.of());
-                    if (boxStandards.isEmpty()) {
-                        return new BoxHealthTile(box.id(), box.code(), box.name(), box.building(), box.floor(), 0, "WARN", "Belum diatur");
-                    }
-                    int total = boxStandards.size();
-                    int ok = 0;
-                    boolean anyExpired = false;
-                    for (BoxStandard std : boxStandards) {
-                        PairKey key = new PairKey(box.id(), std.itemId());
-                        int qty = usableQty.getOrDefault(key, 0);
-                        boolean expired = hasExpired.getOrDefault(key, Boolean.FALSE);
-                        if (expired) {
-                            anyExpired = true;
-                        }
-                        if (qty >= std.parLevel() && !expired) {
-                            ok++;
-                        }
-                    }
-                    int pct = (int) Math.round((ok * 100.0) / total);
-                    String status;
-                    String label;
-                    if (pct >= 85 && !anyExpired) {
-                        status = "OK";
-                        label = "Aman";
-                    } else if (pct >= 50) {
-                        status = "WARN";
-                        label = "Perhatian";
-                    } else {
-                        status = "DANGER";
-                        label = "Kritis";
-                    }
-                    return new BoxHealthTile(box.id(), box.code(), box.name(), box.building(), box.floor(), pct, status, label);
-                })
+                .map(box -> buildBoxTile(box, standardsByBox.getOrDefault(box.id(), List.of()), usableQty, hasExpired))
                 .toList();
+    }
+
+    private static BoxHealthTile buildBoxTile(
+            Box box,
+            List<BoxStandard> boxStandards,
+            Map<PairKey, Integer> usableQty,
+            Map<PairKey, Boolean> hasExpired
+    ) {
+        if (boxStandards.isEmpty()) {
+            return new BoxHealthTile(box.id(), box.code(), box.name(), box.building(), box.floor(), 0, "WARN", "Belum diatur");
+        }
+        int ok = 0;
+        boolean anyExpired = false;
+        for (BoxStandard std : boxStandards) {
+            PairKey key = new PairKey(box.id(), std.itemId());
+            boolean expired = hasExpired.getOrDefault(key, Boolean.FALSE);
+            anyExpired = anyExpired || expired;
+            if (usableQty.getOrDefault(key, 0) >= std.parLevel() && !expired) {
+                ok++;
+            }
+        }
+        int pct = (int) Math.round((ok * 100.0) / boxStandards.size());
+        String status;
+        String label;
+        if (pct >= 85 && !anyExpired) {
+            status = "OK";
+            label = "Aman";
+        } else if (pct >= 50) {
+            status = "WARN";
+            label = "Perhatian";
+        } else {
+            status = "DANGER";
+            label = "Kritis";
+        }
+        return new BoxHealthTile(box.id(), box.code(), box.name(), box.building(), box.floor(), pct, status, label);
     }
 
     private static List<TopItemMetric> computeTopItems(
@@ -595,22 +625,13 @@ public final class HealthCalculator {
     ) {
         Map<Long, Integer> unitsByItem = new HashMap<>();
         for (StockTransaction tx : txs) {
-            if (!"PAKAI".equals(tx.txType())) {
+            if (!matchesUsageFilter(tx, categoryFilter, itemById)) {
                 continue;
             }
-            LocalDate txDate = tx.createdAt().atZone(zoneId).toLocalDate();
-            if (txDate.isBefore(sinceDate)) {
+            if (tx.createdAt().atZone(zoneId).toLocalDate().isBefore(sinceDate)) {
                 continue;
             }
-            Item item = itemById.get(tx.itemId());
-            if (item == null) {
-                continue;
-            }
-            if (categoryFilter != null && !categoryFilter.isBlank()
-                    && !categoryFilter.equalsIgnoreCase(item.category())) {
-                continue;
-            }
-            unitsByItem.merge(item.id(), tx.qty(), Integer::sum);
+            unitsByItem.merge(tx.itemId(), tx.qty(), Integer::sum);
         }
 
         int max = Math.max(1, unitsByItem.values().stream().mapToInt(Integer::intValue).max().orElse(1));
@@ -625,6 +646,23 @@ public final class HealthCalculator {
                 .toList();
     }
 
+    private static boolean matchesUsageFilter(
+            StockTransaction tx,
+            String categoryFilter,
+            Map<Long, Item> itemById
+    ) {
+        if (!TX_PAKAI.equals(tx.txType())) {
+            return false;
+        }
+        Item item = itemById.get(tx.itemId());
+        if (item == null) {
+            return false;
+        }
+        return categoryFilter == null
+                || categoryFilter.isBlank()
+                || categoryFilter.equalsIgnoreCase(item.category());
+    }
+
     private static int roundToPack(int qty, int packSize) {
         int safePack = Math.max(1, packSize);
         int packs = (int) Math.ceil((double) qty / safePack);
@@ -633,7 +671,7 @@ public final class HealthCalculator {
 
     private static int severityRank(String severity) {
         return switch (severity) {
-            case "KRITIS" -> 0;
+            case SEVERITY_KRITIS -> 0;
             case "KEDALUWARSA" -> 1;
             case "SEGERA" -> 2;
             default -> 3;

@@ -8,6 +8,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -20,6 +21,7 @@ import java.util.Optional;
 @Component
 public class OpenAiCompatibleGateway implements AiGateway {
     private static final Logger LOG = LoggerFactory.getLogger(OpenAiCompatibleGateway.class);
+    private static final String KEY_CONTENT = "content";
 
     private final Siagap3kProperties properties;
     private final ObjectMapper objectMapper;
@@ -48,8 +50,8 @@ public class OpenAiCompatibleGateway implements AiGateway {
                 "temperature", 0.2,
                 "max_tokens", 320,
                 "messages", List.of(
-                        Map.of("role", "system", "content", systemPrompt),
-                        Map.of("role", "user", "content", userPrompt)
+                        Map.of("role", "system", KEY_CONTENT, systemPrompt),
+                        Map.of("role", "user", KEY_CONTENT, userPrompt)
                 )
         );
 
@@ -80,11 +82,10 @@ public class OpenAiCompatibleGateway implements AiGateway {
                 if (status != 429 && status < 500) {
                     return Optional.empty();
                 }
-            } catch (Exception ex) {
-                if (ex instanceof InterruptedException) {
-                    Thread.currentThread().interrupt();
-                    return Optional.empty();
-                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return Optional.empty();
+            } catch (IOException | IllegalArgumentException ex) {
                 LOG.warn("Gagal menghubungi layanan AI (percobaan {}): {}", attempt, ex.getMessage());
             }
         }
@@ -94,7 +95,7 @@ public class OpenAiCompatibleGateway implements AiGateway {
     private Optional<String> extractContent(String responseBody) {
         try {
             JsonNode root = objectMapper.readTree(responseBody);
-            JsonNode contentNode = root.path("choices").path(0).path("message").path("content");
+            JsonNode contentNode = root.path("choices").path(0).path("message").path(KEY_CONTENT);
             if (contentNode.isString()) {
                 String text = contentNode.asString("").trim();
                 return text.isEmpty() ? Optional.empty() : Optional.of(text);

@@ -45,6 +45,7 @@ siagap3k:
   root-username: ${ROOT_USERNAME:admin}
   root-password: ${ROOT_PASSWORD:admin}
   demo-enabled: ${DEMO_ENABLED:true}
+  demo-access-code: ${DEMO_ACCESS_CODE:1234}
   remember-me-key: ${REMEMBER_ME_KEY:siagap3k-remember-me-dev-key-2026}
   upload-dir: ${UPLOAD_DIR:uploads}
   ai-endpoint: ${OPENAI_ENDPOINT:}

@@ -1,5 +1,6 @@
 package org.delcom.ifs25002proyekpbo2026springboot.usecase;
 
+import org.delcom.ifs25002proyekpbo2026springboot.domain.exception.DomainValidationException;
 import org.delcom.ifs25002proyekpbo2026springboot.domain.model.AiAnswer;
 import org.delcom.ifs25002proyekpbo2026springboot.domain.model.AuditLog;
 import org.delcom.ifs25002proyekpbo2026springboot.domain.model.Batch;
@@ -24,6 +25,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class CopilotUseCaseTest {
 
@@ -109,6 +111,65 @@ class CopilotUseCaseTest {
         assertThat(answer.answer()).contains("Kotak A1");
     }
 
+    @Test
+    void coversAllIntentsValidationRateLimitAndEmptyInventory() {
+        List<AuditLog> audits = new ArrayList<>();
+        StubInventory repo = new StubInventory();
+        AiGateway emptyGateway = (sys, usr) -> Optional.empty();
+
+        CopilotUseCase useCase = new CopilotUseCase(repo, auditRepo(audits), emptyGateway, () -> false);
+        User petugas = new User(1L, "petugas", null, "Petugas", "hash", Role.PETUGAS, true, Instant.now());
+        User pembina = new User(3L, "pembina", null, "Pembina", "hash", Role.PEMBINA, true, Instant.now());
+
+        assertThatThrownBy(() -> useCase.ask(null, "Apa kabar?"))
+                .isInstanceOf(DomainValidationException.class);
+        assertThatThrownBy(() -> useCase.ask(petugas, "   "))
+                .isInstanceOf(DomainValidationException.class);
+
+        String longQuestion = "Bagaimana status P3K sekarang? ".repeat(15);
+        assertThat(useCase.ask(petugas, longQuestion).answer()).contains("Kesehatan stok saat ini");
+        assertThat(useCase.ask(petugas, "Bagaimana anggaran pengadaan?").answer()).contains("Rekomendasi pengadaan");
+        assertThat(useCase.ask(petugas, "Item paling sering dipakai?").answer()).contains("Belum ada catatan pemakaian");
+        assertThat(useCase.ask(petugas, "Kotak mana yang kurang?").answer()).contains("Semua kotak P3K dalam kondisi aman");
+        assertThat(useCase.ask(petugas, "Obat yang habis?").answer()).contains("Semua kotak P3K dalam kondisi aman");
+        assertThat(useCase.suggestionsFor(Role.PEMBINA)).hasSize(3);
+        assertThat(useCase.suggestionsFor(Role.ADMIN)).hasSize(3);
+        assertThat(useCase.ask(pembina, "Ada pengajuan menunggu persetujuan?").answer()).contains("Rekomendasi pengadaan");
+
+        // Reject LLM reply containing forbidden medical phrasing and fall back safely.
+        AiGateway medicalLlm = (sys, usr) -> Optional.of("Sebaiknya minumlah paracetamol 3x1.");
+        CopilotUseCase unsafeAi = new CopilotUseCase(repo, auditRepo(audits), medicalLlm, () -> true);
+        AiAnswer safeFallback = unsafeAi.ask(petugas, "Ringkasan stok?");
+        assertThat(safeFallback.aiGenerated()).isFalse();
+
+        // Empty inventory response.
+        StubInventory emptyRepo = new StubInventory() {
+            @Override public List<Box> findAllBoxes() { return List.of(); }
+            @Override public List<BoxStandard> findAllBoxStandards() { return List.of(); }
+            @Override public List<Batch> findAllBatches() { return List.of(); }
+        };
+        CopilotUseCase emptyUseCase = new CopilotUseCase(emptyRepo, auditRepo(audits), emptyGateway, () -> false);
+        assertThat(emptyUseCase.ask(petugas, "Ringkasan?").answer()).contains("Belum ada data");
+
+        // Rate limit after 20 questions in a minute.
+        for (int i = 0; i < 20; i++) {
+            emptyUseCase.ask(pembina, "Cek stok?");
+        }
+        assertThatThrownBy(() -> emptyUseCase.ask(pembina, "Pertanyaan ke 21"))
+                .isInstanceOf(DomainValidationException.class);
+    }
+
+    @Test
+    void guardrailHandlesNullsAndFormatting() {
+        assertThat(AiGuardrail.sanitize(null)).isEmpty();
+        assertThat(AiGuardrail.isMedicalQuestion(null)).isFalse();
+        assertThat(AiGuardrail.containsMedicalAdvice(null)).isFalse();
+        assertThat(AiGuardrail.containsMedicalAdvice("minumlah ini")).isTrue();
+        assertThat(AiGuardrail.hasUngroundedNumbers(null, "1")).isFalse();
+        assertThat(AiGuardrail.stripMarkdownFormatting(null)).isEmpty();
+        assertThat(AiGuardrail.stripMarkdownFormatting("__Tebal__ `kode` \u2014\n* butir")).isEqualTo("Tebal kode , \n- butir");
+    }
+
     private AuditLogRepository auditRepo(List<AuditLog> store) {
         return new AuditLogRepository() {
             @Override
@@ -147,18 +208,18 @@ class CopilotUseCaseTest {
         @Override public List<StockTransaction> findRecentTransactions(int limit) { return List.of(); }
         @Override public List<ProcurementRequest> findAllProcurements() { return List.of(); }
         @Override public Optional<ProcurementRequest> findProcurementById(Long id) { return Optional.empty(); }
-        @Override public void updateBatchQuantity(Long batchId, int qtyRemaining) {}
+        @Override public void updateBatchQuantity(Long batchId, int qtyRemaining) { /* no-op stub */ }
         @Override public Batch saveBatch(Batch b) { return b; }
         @Override public StockTransaction saveTransaction(StockTransaction tx) { return tx; }
         @Override public ProcurementRequest saveProcurement(ProcurementRequest request) { return request; }
-        @Override public void updateProcurementDecision(Long id, String status, String approverUsername, String reason) {}
-        @Override public void saveAiFeedback(String feature, boolean helpful, String actorUsername, Instant createdAt) {}
+        @Override public void updateProcurementDecision(Long id, String status, String approverUsername, String reason) { /* no-op stub */ }
+        @Override public void saveAiFeedback(String feature, boolean helpful, String actorUsername, Instant createdAt) { /* no-op stub */ }
         @Override public long countSampleBatches() { return 0L; }
         @Override public long countFailedLoginsSince(Instant since) { return 0L; }
         @Override public boolean hasAnyInventoryData() { return true; }
-        @Override public void deleteAllSampleData() {}
+        @Override public void deleteAllSampleData() { /* no-op stub */ }
         @Override public Item saveItemIfAbsent(Item i) { return i; }
         @Override public Box saveBoxIfAbsent(Box b) { return b; }
-        @Override public void saveBoxStandardIfAbsent(BoxStandard standard) {}
+        @Override public void saveBoxStandardIfAbsent(BoxStandard standard) { /* no-op stub */ }
     }
 }

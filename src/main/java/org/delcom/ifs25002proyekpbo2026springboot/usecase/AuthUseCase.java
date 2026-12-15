@@ -11,8 +11,12 @@ import org.delcom.ifs25002proyekpbo2026springboot.domain.port.UserRepository;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.UUID;
 
 public class AuthUseCase {
+    private static final String ENTITY_SESSION = "Session";
+    private static final String UNKNOWN_ACTOR = "tidak-diketahui";
+
     private final UserRepository userRepository;
     private final AuditLogRepository auditLogRepository;
     private final PasswordHasher passwordHasher;
@@ -88,6 +92,15 @@ public class AuthUseCase {
     }
 
     public void seedDefaultUsers(String rootUsername, String rootPassword, boolean demoEnabled) {
+        seedDefaultUsers(rootUsername, rootPassword, demoEnabled, "");
+    }
+
+    public void seedDefaultUsers(
+            String rootUsername,
+            String rootPassword,
+            boolean demoEnabled,
+            String demoAccessCode
+    ) {
         String normalizedRoot = User.normalizeUsername(rootUsername);
         if (rootPassword != null && !rootPassword.isBlank() && !userRepository.existsByUsername(normalizedRoot)) {
             String rootEmail = userRepository.existsByEmail("admin@siagap3k.local") ? null : "admin@siagap3k.local";
@@ -115,9 +128,12 @@ public class AuthUseCase {
             return;
         }
 
-        seedIfMissing("petugas", "petugas@siagap3k.local", "Rina (Petugas P3K)", "petugas1234", Role.PETUGAS);
-        seedIfMissing("penghuni", "penghuni@siagap3k.local", "Perwakilan Penghuni", "penghuni1234", Role.PENGHUNI);
-        seedIfMissing("pembina", "pembina@siagap3k.local", "Pembina Anggaran Asrama", "pembina1234", Role.PEMBINA);
+        String suffix = (demoAccessCode == null || demoAccessCode.isBlank())
+                ? UUID.randomUUID().toString()
+                : demoAccessCode.trim();
+        seedIfMissing("petugas", "petugas@siagap3k.local", "Rina (Petugas P3K)", "petugas" + suffix, Role.PETUGAS);
+        seedIfMissing("penghuni", "penghuni@siagap3k.local", "Perwakilan Penghuni", "penghuni" + suffix, Role.PENGHUNI);
+        seedIfMissing("pembina", "pembina@siagap3k.local", "Pembina Anggaran Asrama", "pembina" + suffix, Role.PEMBINA);
     }
 
     private void seedIfMissing(
@@ -156,31 +172,31 @@ public class AuthUseCase {
                 "AUTH_LOGIN_SUCCESS",
                 username,
                 role.name(),
-                "Session",
+                ENTITY_SESSION,
                 username,
                 "Masuk ke sistem dari IP " + safeIp(clientIp)
         ));
     }
 
     public void recordLoginFailure(String identifier, String clientIp) {
-        String safeName = (identifier == null || identifier.isBlank()) ? "tidak-diketahui" : identifier.trim();
+        String safeName = (identifier == null || identifier.isBlank()) ? UNKNOWN_ACTOR : identifier.trim();
         auditLogRepository.append(AuditLog.of(
                 "AUTH_LOGIN_FAILURE",
                 safeName,
                 "ANONYMOUS",
-                "Session",
+                ENTITY_SESSION,
                 safeName,
                 "Percobaan masuk gagal dari IP " + safeIp(clientIp)
         ));
     }
 
     public void recordLoginLocked(String identifier, String clientIp) {
-        String safeName = (identifier == null || identifier.isBlank()) ? "tidak-diketahui" : identifier.trim();
+        String safeName = (identifier == null || identifier.isBlank()) ? UNKNOWN_ACTOR : identifier.trim();
         auditLogRepository.append(AuditLog.of(
                 "AUTH_LOGIN_LOCKED",
                 safeName,
                 "ANONYMOUS",
-                "Session",
+                ENTITY_SESSION,
                 safeName,
                 "Login dikunci sementara dari IP " + safeIp(clientIp)
         ));
@@ -191,7 +207,7 @@ public class AuthUseCase {
                 "AUTH_LOGOUT",
                 username,
                 role.name(),
-                "Session",
+                ENTITY_SESSION,
                 username,
                 "Keluar dari sistem"
         ));

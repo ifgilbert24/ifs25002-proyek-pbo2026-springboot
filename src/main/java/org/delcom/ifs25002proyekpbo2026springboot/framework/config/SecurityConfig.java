@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.LockedException;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
@@ -24,9 +25,11 @@ import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWrite
 import org.springframework.security.web.savedrequest.HttpSessionRequestCache;
 
 import javax.sql.DataSource;
+import java.util.UUID;
 
 @Configuration
 public class SecurityConfig {
+    private static final String LOGIN_PATH = "/login";
     public static final String LOGIN_ERROR_ATTR = "LOGIN_ERROR";
     public static final String LOGIN_LOCKED_ATTR = "LOGIN_LOCKED";
     public static final String LOGIN_LAST_USER_ATTR = "LOGIN_LAST_USER";
@@ -60,7 +63,7 @@ public class SecurityConfig {
         HttpSessionRequestCache requestCache = new HttpSessionRequestCache();
         requestCache.setMatchingRequestParameterName(null);
 
-        LoginUrlAuthenticationEntryPoint entryPoint = new LoginUrlAuthenticationEntryPoint("/login") {
+        LoginUrlAuthenticationEntryPoint entryPoint = new LoginUrlAuthenticationEntryPoint(LOGIN_PATH) {
             @Override
             protected String determineUrlToUseForThisRequest(
                     HttpServletRequest request,
@@ -68,26 +71,30 @@ public class SecurityConfig {
                     AuthenticationException exception
             ) {
                 if (request.getRequestedSessionId() != null && !request.isRequestedSessionIdValid()) {
-                    return "/login?expired=1";
+                    return LOGIN_PATH + "?expired=1";
                 }
-                return "/login";
+                return LOGIN_PATH;
             }
         };
+
+        String rememberMeKey = (properties.getRememberMeKey() == null || properties.getRememberMeKey().isBlank())
+                ? UUID.randomUUID().toString()
+                : properties.getRememberMeKey();
 
         http
                 .authenticationProvider(authenticationProvider)
                 .requestCache(rc -> rc.requestCache(requestCache))
                 .securityContext(sc -> sc.securityContextRepository(securityContextRepository))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/login", "/register", "/login/demo", "/css/**", "/js/**", "/favicon.svg", "/error").permitAll()
+                        .requestMatchers(LOGIN_PATH, "/register", "/login/demo", "/css/**", "/js/**", "/favicon.svg", "/error").permitAll()
                         .requestMatchers("/users/**").hasRole("ADMIN")
                         .requestMatchers("/actions/procurement/**").hasRole("PEMBINA")
                         .requestMatchers("/actions/task-resolve", "/actions/sample-data/**").hasAnyRole("ADMIN", "PETUGAS")
                         .anyRequest().authenticated()
                 )
                 .formLogin(form -> form
-                        .loginPage("/login")
-                        .loginProcessingUrl("/login")
+                        .loginPage(LOGIN_PATH)
+                        .loginProcessingUrl(LOGIN_PATH)
                         .successHandler(successHandler)
                         .failureHandler((request, response, exception) -> {
                             HttpSession session = request.getSession(true);
@@ -99,12 +106,12 @@ public class SecurityConfig {
                             if (exception instanceof LockedException) {
                                 session.setAttribute(LOGIN_LOCKED_ATTR, Boolean.TRUE);
                             }
-                            response.sendRedirect("/login?error=1");
+                            response.sendRedirect(LOGIN_PATH + "?error=1");
                         })
                         .permitAll()
                 )
                 .rememberMe(rm -> rm
-                        .key(properties.getRememberMeKey())
+                        .key(rememberMeKey)
                         .rememberMeParameter("rememberMe")
                         .tokenRepository(persistentTokenRepository)
                         .userDetailsService(userDetailsService)
@@ -116,7 +123,7 @@ public class SecurityConfig {
                             if (authentication != null && authentication.getPrincipal() instanceof Siagap3kPrincipal principal) {
                                 authUseCase.recordLogout(principal.username(), principal.role());
                             }
-                            response.sendRedirect("/login?loggedout=1");
+                            response.sendRedirect(LOGIN_PATH + "?loggedout=1");
                         })
                         .deleteCookies("JSESSIONID", "remember-me")
                         .permitAll()
@@ -131,7 +138,7 @@ public class SecurityConfig {
                 )
                 .headers(headers -> headers
                         .contentTypeOptions(Customizer.withDefaults())
-                        .frameOptions(frame -> frame.deny())
+                        .frameOptions(HeadersConfigurer.FrameOptionsConfig::deny)
                         .referrerPolicy(ref -> ref.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.SAME_ORIGIN))
                         .contentSecurityPolicy(csp -> csp.policyDirectives(
                                 "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "

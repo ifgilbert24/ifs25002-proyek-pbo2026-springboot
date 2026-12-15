@@ -1,5 +1,7 @@
 package org.delcom.ifs25002proyekpbo2026springboot.framework.config;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.jdbc.DataSourceBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,6 +17,7 @@ import java.util.regex.Pattern;
 
 @Configuration
 public class DataSourceConfig {
+    private static final Logger LOG = LoggerFactory.getLogger(DataSourceConfig.class);
     private static final Pattern SAFE_DB_NAME = Pattern.compile("^[a-zA-Z0-9_]+$");
 
     @Bean
@@ -48,14 +51,14 @@ public class DataSourceConfig {
              PreparedStatement check = conn.prepareStatement("SELECT 1 FROM pg_database WHERE datname = ?")) {
             check.setString(1, dbName);
             try (ResultSet rs = check.executeQuery()) {
-                if (!rs.next()) {
+                if (!rs.next() && "siagap3k".equals(dbName)) {
                     try (Statement stmt = conn.createStatement()) {
-                        stmt.execute("CREATE DATABASE \"" + dbName + "\"");
+                        stmt.execute("CREATE DATABASE siagap3k");
                     }
                 }
             }
-        } catch (SQLException ignored) {
-            // If maintenance DB is restricted, let the target DataSource attempt direct connection.
+        } catch (SQLException ex) {
+            LOG.debug("Pemeriksaan database maintenance dilewati: {}", ex.getMessage());
         }
     }
 }
