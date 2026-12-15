@@ -42,7 +42,10 @@ public class UserAdminUseCase {
             String rawPassword,
             Role targetRole
     ) {
-        requireAdmin(actor == null ? null : actor.role());
+        if (actor == null) {
+            throw new ForbiddenActionException("Hanya Admin yang dapat mengelola pengguna.");
+        }
+        requireAdmin(actor.role());
         String normalizedUsername = User.normalizeUsername(username);
         String normalizedEmail = User.normalizeEmail(email);
         String normalizedDisplayName = User.normalizeDisplayName(displayName);
@@ -80,7 +83,10 @@ public class UserAdminUseCase {
     }
 
     public User toggleUserActive(User actor, Long targetUserId) {
-        requireAdmin(actor == null ? null : actor.role());
+        if (actor == null) {
+            throw new ForbiddenActionException("Hanya Admin yang dapat mengelola pengguna.");
+        }
+        requireAdmin(actor.role());
         if (targetUserId == null) {
             throw new DomainValidationException("ID pengguna wajib diisi.");
         }

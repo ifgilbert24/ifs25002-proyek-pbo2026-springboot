@@ -15,8 +15,10 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.AuthenticationFailureHandler;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.authentication.SavedRequestAwareAuthenticationSuccessHandler;
+import org.springframework.security.web.authentication.logout.LogoutSuccessHandler;
 import org.springframework.security.web.authentication.rememberme.JdbcTokenRepositoryImpl;
 import org.springframework.security.web.authentication.rememberme.PersistentTokenRepository;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
@@ -63,20 +65,6 @@ public class SecurityConfig {
         HttpSessionRequestCache requestCache = new HttpSessionRequestCache();
         requestCache.setMatchingRequestParameterName(null);
 
-        LoginUrlAuthenticationEntryPoint entryPoint = new LoginUrlAuthenticationEntryPoint(LOGIN_PATH) {
-            @Override
-            protected String determineUrlToUseForThisRequest(
-                    HttpServletRequest request,
-                    HttpServletResponse response,
-                    AuthenticationException exception
-            ) {
-                if (request.getRequestedSessionId() != null && !request.isRequestedSessionIdValid()) {
-                    return LOGIN_PATH + "?expired=1";
-                }
-                return LOGIN_PATH;
-            }
-        };
-
         String rememberMeKey = (properties.getRememberMeKey() == null || properties.getRememberMeKey().isBlank())
                 ? UUID.randomUUID().toString()
                 : properties.getRememberMeKey();
@@ -96,18 +84,7 @@ public class SecurityConfig {
                         .loginPage(LOGIN_PATH)
                         .loginProcessingUrl(LOGIN_PATH)
                         .successHandler(successHandler)
-                        .failureHandler((request, response, exception) -> {
-                            HttpSession session = request.getSession(true);
-                            session.setAttribute(LOGIN_ERROR_ATTR, exception.getMessage());
-                            String submittedUser = request.getParameter("username");
-                            if (submittedUser != null && !submittedUser.isBlank()) {
-                                session.setAttribute(LOGIN_LAST_USER_ATTR, submittedUser.trim());
-                            }
-                            if (exception instanceof LockedException) {
-                                session.setAttribute(LOGIN_LOCKED_ATTR, Boolean.TRUE);
-                            }
-                            response.sendRedirect(LOGIN_PATH + "?error=1");
-                        })
+                        .failureHandler(buildFailureHandler())
                         .permitAll()
                 )
                 .rememberMe(rm -> rm
@@ -119,18 +96,13 @@ public class SecurityConfig {
                 )
                 .logout(logout -> logout
                         .logoutUrl("/logout")
-                        .logoutSuccessHandler((request, response, authentication) -> {
-                            if (authentication != null && authentication.getPrincipal() instanceof Siagap3kPrincipal principal) {
-                                authUseCase.recordLogout(principal.username(), principal.role());
-                            }
-                            response.sendRedirect(LOGIN_PATH + "?loggedout=1");
-                        })
+                        .logoutSuccessHandler(buildLogoutSuccessHandler(authUseCase))
                         .deleteCookies("JSESSIONID", "remember-me")
                         .permitAll()
                 )
                 .sessionManagement(sm -> sm.sessionFixation().migrateSession())
                 .exceptionHandling(ex -> ex
-                        .authenticationEntryPoint(entryPoint)
+                        .authenticationEntryPoint(buildEntryPoint())
                         .accessDeniedHandler((request, response, accessDeniedException) -> {
                             response.setStatus(403);
                             request.getRequestDispatcher("/akses-ditolak").forward(request, response);
@@ -147,5 +119,45 @@ public class SecurityConfig {
                 );
 
         return http.build();
+    }
+
+    private LoginUrlAuthenticationEntryPoint buildEntryPoint() {
+        return new LoginUrlAuthenticationEntryPoint(LOGIN_PATH) {
+            @Override
+            protected String determineUrlToUseForThisRequest(
+                    HttpServletRequest request,
+                    HttpServletResponse response,
+                    AuthenticationException exception
+            ) {
+                if (request.getRequestedSessionId() != null && !request.isRequestedSessionIdValid()) {
+                    return LOGIN_PATH + "?expired=1";
+                }
+                return LOGIN_PATH;
+            }
+        };
+    }
+
+    private AuthenticationFailureHandler buildFailureHandler() {
+        return (request, response, exception) -> {
+            HttpSession session = request.getSession(true);
+            session.setAttribute(LOGIN_ERROR_ATTR, exception.getMessage());
+            String submittedUser = request.getParameter("username");
+            if (submittedUser != null && !submittedUser.isBlank()) {
+                session.setAttribute(LOGIN_LAST_USER_ATTR, submittedUser.trim());
+            }
+            if (exception instanceof LockedException) {
+                session.setAttribute(LOGIN_LOCKED_ATTR, Boolean.TRUE);
+            }
+            response.sendRedirect(LOGIN_PATH + "?error=1");
+        };
+    }
+
+    private LogoutSuccessHandler buildLogoutSuccessHandler(AuthUseCase authUseCase) {
+        return (request, response, authentication) -> {
+            if (authentication != null && authentication.getPrincipal() instanceof Siagap3kPrincipal principal) {
+                authUseCase.recordLogout(principal.username(), principal.role());
+            }
+            response.sendRedirect(LOGIN_PATH + "?loggedout=1");
+        };
     }
 }

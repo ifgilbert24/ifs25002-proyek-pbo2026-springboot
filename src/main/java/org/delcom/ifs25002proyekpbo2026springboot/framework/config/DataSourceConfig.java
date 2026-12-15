@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 @Configuration
 public class DataSourceConfig {
     private static final Logger LOG = LoggerFactory.getLogger(DataSourceConfig.class);
-    private static final Pattern SAFE_DB_NAME = Pattern.compile("^[a-zA-Z0-9_]+$");
+    private static final Pattern SAFE_DB_NAME = Pattern.compile("^\\w+$");
 
     @Bean
     public DataSource dataSource(Siagap3kProperties properties) {

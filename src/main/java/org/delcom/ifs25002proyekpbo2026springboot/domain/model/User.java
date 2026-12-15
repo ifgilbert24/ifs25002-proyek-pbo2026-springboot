@@ -18,7 +18,9 @@ public record User(
         Instant createdAt
 ) {
     private static final Pattern USERNAME_PATTERN = Pattern.compile("^[a-z0-9._-]{3,60}$");
-    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+    private static final Pattern EMAIL_PATTERN = Pattern.compile(
+            "^[^@\\s]{1,64}@[^@\\s.]{1,63}(?:\\.[^@\\s.]{1,63}){0,6}\\.[^@\\s.]{2,10}$"
+    );
 
     public User {
         username = normalizeUsername(username);

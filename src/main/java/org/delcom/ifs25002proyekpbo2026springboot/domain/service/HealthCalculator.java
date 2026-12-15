@@ -39,12 +39,10 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 public final class HealthCalculator {
-    private static final DateTimeFormatter BASIS_DATE = DateTimeFormatter
-            .ofPattern("d MMM yyyy", Locale.forLanguageTag("id-ID"));
-    private static final DateTimeFormatter WEEK_LABEL = DateTimeFormatter
-            .ofPattern("d/M", Locale.forLanguageTag("id-ID"));
-    private static final DateTimeFormatter ACTIVITY_TIME = DateTimeFormatter
-            .ofPattern("dd MMM, HH:mm", Locale.forLanguageTag("id-ID"));
+    private static final Locale ID_LOCALE = Locale.forLanguageTag("id-ID");
+    private static final DateTimeFormatter BASIS_DATE = DateTimeFormatter.ofPattern("d MMM yyyy", ID_LOCALE);
+    private static final DateTimeFormatter WEEK_LABEL = DateTimeFormatter.ofPattern("d/M", ID_LOCALE);
+    private static final DateTimeFormatter ACTIVITY_TIME = DateTimeFormatter.ofPattern("dd MMM, HH:mm", ID_LOCALE);
 
     private static final String SEVERITY_KRITIS = "KRITIS";
     private static final String TX_PAKAI = "PAKAI";
@@ -157,6 +155,20 @@ public final class HealthCalculator {
         );
     }
 
+    private static final class EvalState {
+        int totalMandatory;
+        int safeMandatory;
+        int outCount;
+        int lowCount;
+        final Map<Long, Integer> neededUnitsByItem;
+        final List<DashboardTask> tasks;
+
+        EvalState(Map<Long, Integer> neededUnitsByItem, List<DashboardTask> tasks) {
+            this.neededUnitsByItem = neededUnitsByItem;
+            this.tasks = tasks;
+        }
+    }
+
     private static int indexBatches(
             LocalDate today,
             List<Batch> batches,
@@ -166,17 +178,16 @@ public final class HealthCalculator {
         int expiringSoon = 0;
         LocalDate warningLimit = today.plusDays(30);
         for (Batch b : batches) {
-            if (b.qtyRemaining() <= 0) {
-                continue;
-            }
-            PairKey key = new PairKey(b.boxId(), b.itemId());
-            if (b.expiryDate().isBefore(today)) {
-                hasExpired.put(key, Boolean.TRUE);
-                continue;
-            }
-            usableQty.merge(key, b.qtyRemaining(), Integer::sum);
-            if (!b.expiryDate().isAfter(warningLimit)) {
-                expiringSoon++;
+            if (b.qtyRemaining() > 0) {
+                PairKey key = new PairKey(b.boxId(), b.itemId());
+                if (b.expiryDate().isBefore(today)) {
+                    hasExpired.put(key, Boolean.TRUE);
+                } else {
+                    usableQty.merge(key, b.qtyRemaining(), Integer::sum);
+                    if (!b.expiryDate().isAfter(warningLimit)) {
+                        expiringSoon++;
+                    }
+                }
             }
         }
         return expiringSoon;
@@ -191,37 +202,41 @@ public final class HealthCalculator {
             Map<Long, Integer> neededUnitsByItem,
             List<DashboardTask> tasks
     ) {
-        int totalMandatory = 0;
-        int safeMandatory = 0;
-        int outCount = 0;
-        int lowCount = 0;
-
+        EvalState state = new EvalState(neededUnitsByItem, tasks);
         for (BoxStandard std : standards) {
             Item item = itemById.get(std.itemId());
             Box box = boxById.get(std.boxId());
-            if (item == null || box == null) {
-                continue;
-            }
-            PairKey key = new PairKey(std.boxId(), std.itemId());
-            int qty = usableQty.getOrDefault(key, 0);
-            boolean expiredInside = hasExpired.getOrDefault(key, Boolean.FALSE);
-
-            if (item.mandatory()) {
-                totalMandatory++;
-                if (qty >= std.parLevel() && !expiredInside) {
-                    safeMandatory++;
-                }
-            }
-
-            if (qty == 0) {
-                outCount += item.mandatory() ? 1 : 0;
-                recordLowOrOutTask(box, item, std.parLevel(), 0, true, neededUnitsByItem, tasks);
-            } else if (qty <= std.parLevel()) {
-                lowCount += item.mandatory() ? 1 : 0;
-                recordLowOrOutTask(box, item, std.parLevel(), qty, false, neededUnitsByItem, tasks);
+            if (item != null && box != null) {
+                PairKey key = new PairKey(std.boxId(), std.itemId());
+                int qty = usableQty.getOrDefault(key, 0);
+                boolean expiredInside = hasExpired.getOrDefault(key, Boolean.FALSE);
+                evaluateSingleStandard(std, box, item, qty, expiredInside, state);
             }
         }
-        return new StandardEvaluation(totalMandatory, safeMandatory, outCount, lowCount);
+        return new StandardEvaluation(state.totalMandatory, state.safeMandatory, state.outCount, state.lowCount);
+    }
+
+    private static void evaluateSingleStandard(
+            BoxStandard std,
+            Box box,
+            Item item,
+            int qty,
+            boolean expiredInside,
+            EvalState state
+    ) {
+        if (item.mandatory()) {
+            state.totalMandatory++;
+            if (qty >= std.parLevel() && !expiredInside) {
+                state.safeMandatory++;
+            }
+        }
+        if (qty == 0) {
+            state.outCount += item.mandatory() ? 1 : 0;
+            recordLowOrOutTask(box, item, std.parLevel(), 0, true, state.neededUnitsByItem, state.tasks);
+        } else if (qty <= std.parLevel()) {
+            state.lowCount += item.mandatory() ? 1 : 0;
+            recordLowOrOutTask(box, item, std.parLevel(), qty, false, state.neededUnitsByItem, state.tasks);
+        }
     }
 
     private static void recordLowOrOutTask(
@@ -269,44 +284,53 @@ public final class HealthCalculator {
     ) {
         LocalDate soonLimit = today.plusDays(14);
         for (Batch b : batches) {
-            if (b.qtyRemaining() <= 0) {
-                continue;
+            if (b.qtyRemaining() > 0) {
+                Item item = itemById.get(b.itemId());
+                Box box = boxById.get(b.boxId());
+                if (item != null && box != null) {
+                    appendSingleBatchExpiryTask(today, soonLimit, b, item, box, tasks);
+                }
             }
-            Item item = itemById.get(b.itemId());
-            Box box = boxById.get(b.boxId());
-            if (item == null || box == null) {
-                continue;
-            }
-            if (b.expiryDate().isBefore(today)) {
-                tasks.add(new DashboardTask(
-                        "EXP-" + b.id(),
-                        "KEDALUWARSA",
-                        item.id(),
-                        item.name(),
-                        box.id(),
-                        box.code(),
-                        b.id(),
-                        b.qtyRemaining(),
-                        "Kedaluwarsa " + b.expiryDate().format(BASIS_DATE) + ", perlu dimusnahkan",
-                        "DISPOSE",
-                        "Musnahkan"
-                ));
-            } else if (!b.expiryDate().isAfter(soonLimit)) {
-                long daysLeft = Math.max(0L, ChronoUnit.DAYS.between(today, b.expiryDate()));
-                tasks.add(new DashboardTask(
-                        "SOON-" + b.id(),
-                        "SEGERA",
-                        item.id(),
-                        item.name(),
-                        box.id(),
-                        box.code(),
-                        b.id(),
-                        b.qtyRemaining(),
-                        "Kedaluwarsa " + daysLeft + " hari lagi",
-                        "TRANSFER",
-                        "Utamakan"
-                ));
-            }
+        }
+    }
+
+    private static void appendSingleBatchExpiryTask(
+            LocalDate today,
+            LocalDate soonLimit,
+            Batch b,
+            Item item,
+            Box box,
+            List<DashboardTask> tasks
+    ) {
+        if (b.expiryDate().isBefore(today)) {
+            tasks.add(new DashboardTask(
+                    "EXP-" + b.id(),
+                    "KEDALUWARSA",
+                    item.id(),
+                    item.name(),
+                    box.id(),
+                    box.code(),
+                    b.id(),
+                    b.qtyRemaining(),
+                    "Kedaluwarsa " + b.expiryDate().format(BASIS_DATE) + ", perlu dimusnahkan",
+                    "DISPOSE",
+                    "Musnahkan"
+            ));
+        } else if (!b.expiryDate().isAfter(soonLimit)) {
+            long daysLeft = Math.max(0L, ChronoUnit.DAYS.between(today, b.expiryDate()));
+            tasks.add(new DashboardTask(
+                    "SOON-" + b.id(),
+                    "SEGERA",
+                    item.id(),
+                    item.name(),
+                    box.id(),
+                    box.code(),
+                    b.id(),
+                    b.qtyRemaining(),
+                    "Kedaluwarsa " + daysLeft + " hari lagi",
+                    "TRANSFER",
+                    "Utamakan"
+            ));
         }
     }
 
@@ -625,13 +649,10 @@ public final class HealthCalculator {
     ) {
         Map<Long, Integer> unitsByItem = new HashMap<>();
         for (StockTransaction tx : txs) {
-            if (!matchesUsageFilter(tx, categoryFilter, itemById)) {
-                continue;
+            if (matchesUsageFilter(tx, categoryFilter, itemById)
+                    && !tx.createdAt().atZone(zoneId).toLocalDate().isBefore(sinceDate)) {
+                unitsByItem.merge(tx.itemId(), tx.qty(), Integer::sum);
             }
-            if (tx.createdAt().atZone(zoneId).toLocalDate().isBefore(sinceDate)) {
-                continue;
-            }
-            unitsByItem.merge(tx.itemId(), tx.qty(), Integer::sum);
         }
 
         int max = Math.max(1, unitsByItem.values().stream().mapToInt(Integer::intValue).max().orElse(1));
